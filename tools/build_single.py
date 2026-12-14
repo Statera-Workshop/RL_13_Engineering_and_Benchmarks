@@ -1802,6 +1802,8 @@ def make_cfg(family, game, feat):
                 c.pop("real_ratio")
         else:
             c.update(OFF_EXTRA[feat["method"]])
+        if feat["method"] == "cql" and game == "hc":
+            c["alpha_cql"] = 0.5          # rl15 sweep: α 5 → 제자리, 0.5가 시드 0-2 평균 98.6 (BC 90.5)
         if feat["method"] == "plas" and game == "hc":
             c["vae_steps"] = 50_000
         if feat["method"] == "dt":
