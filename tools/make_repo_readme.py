@@ -45,6 +45,22 @@ def en(x):
     return "" if HANGUL.search(x) else x
 
 
+def check_table(repo):
+    """results/learning_check.csv가 있으면 'Learning check' 표 (시드 1개, 줄인 예산: 정식 결과 아님)."""
+    f = repo / "results" / "learning_check.csv"
+    if not f.exists():
+        return []
+    rows = list(csv.DictReader(open(f, encoding="utf-8")))
+    out = ["## Learning check (1 seed, about 25% of the full budget)", "",
+           "A quick check that each model learns at all; not a benchmark result. Full tuning (seeds 0-2) and report runs "
+           "(seeds 10-14) are planned for 2027.", "",
+           "| Run | Seed | First 10% mean | Final mean | Verdict | Basis |", "|---|---|---|---|---|---|"]
+    for r in rows:
+        out.append(f"| {r['name']} | {r['seed']} | {r['initial'] or '-'} | {r['final'] or '-'} | {r['verdict']} | {r['basis']} |")
+    n = sum(r["verdict"] == "learns" for r in rows)
+    return out + ["", f"{n} of {len(rows)} runs learn. Source: results/learning_check.csv", ""]
+
+
 def results_table(repo: Path):
     f = repo / "results" / "summary.csv"
     if not f.exists():
@@ -101,7 +117,7 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
                  f"{en(m.get('WikiDocs 위치'))} | {en(m.get('서적 위치(v3)'))} |")
     n_done = sum(1 for m in models if files.get(m["ID"]))
     L += ["", f"{n_done} of {len(models)} models have code.", "",
-          "## Results (report seeds 10-14)", ""] + results_table(repo) + [
+          "## Results (report seeds 10-14)", ""] + results_table(repo) + check_table(repo) + [
           "## How to run (Windows 10, Anaconda Prompt)", "", "```",
           "conda activate rl",
           f"cd {repo.name}",

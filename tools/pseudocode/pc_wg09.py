@@ -167,6 +167,63 @@ DT = [
 ]
 
 
+# ====================================================================== 2차: 모델 기반 오프라인 (K01-K08)
+MB_HEAD = [
+    DATA,
+    R("input", 0, "Input  : stochastic policy π(a | s; θ), critics Q_1, Q_2, probabilistic dynamics ensemble {p_k(s', r | s, a)}_{k ≤ N}"),
+    P("target", 0, "Target : Q_i(s, a; φ_targ,i),  φ_targ,i ← φ_i   (no actor target)"),
+]
+MODEL_TRAIN = R("model_train", 0, "Train every ensemble member on D by Gaussian maximum likelihood of (s' − s, r)")
+DMODEL = R("dmodel", 0, "D_model ← ∅")
+ROLLOUT = R("if_rollout", 1, "every R steps: from states of D roll π for h steps, each step in a random member p_k; add (s, a, r̃, s', d) to D_model")
+MIX = R("mix", 1, "B ← fraction f of B from D and 1 − f from D_model")
+MB_SAMPLE = P("sample", 1, "Sample a random minibatch B = {(s, a, r, s', d)} from D")
+MB_TAIL = [SAC_ACTOR, SAC_ALPHA, SAC_SOFT]
+
+
+def _mb(params, before_sample, after_target, critic):
+    return (MB_HEAD + [params, MODEL_TRAIN] + ([] if before_sample is None else before_sample[0]) + [DMODEL, G_LOOP, ROLLOUT]
+            + ([] if before_sample is None else before_sample[1]) + [MB_SAMPLE, MIX, SAC_TARGET] + after_target + [critic]
+            + MB_TAIL + [EVAL, END_G, FINAL])
+
+
+CRITIC_PLAIN = P("critic_update", 1, "Update both critics on (1/|B|) Σ (Q_i(s, a; φ_i) − y)²,  i = 1, 2")
+MOPO = _mb(R("params", 0, "Parameters : SAC parameters + ensemble size N, rollout length h, period R, real fraction f, penalty λ"),
+           ([], [R("penalty", 2, "r̃ ← r − λ max_k ‖σ_k(s, a)‖   (ensemble uncertainty penalty)")]), [], CRITIC_PLAIN)
+COMBO = _mb(R("params", 0, "Parameters : SAC parameters + N, h, R, f + conservative weight β, sampled actions n   (no reward penalty: r̃ = r)"),
+            None, [R("combo_term", 1, "R_i ← log Σ_a exp(Q_i(s_m, a) − log q(a)) over model states s_m − mean Q_i(s_D, a_D) over dataset pairs")],
+            R("critic_update", 1, "Update both critics on (1/|B|) Σ (Q_i(s, a; φ_i) − y)² + β R_i,  i = 1, 2"))
+MOBILE = _mb(R("params", 0, "Parameters : SAC parameters + N, h, R, f + penalty β   (no reward penalty in the rollouts: r̃ = r)"),
+             None, [R("penalty", 1, "for model samples: y ← y − β Std_k[r_k + γ (min_i Q_i(s'_k, a'_k; φ_targ,i) − α log π(a'_k | s'_k))]",
+                      "(s'_k, r_k = mean prediction of member k, a'_k ~ π(· | s'_k): model-Bellman inconsistency)")], CRITIC_PLAIN)
+RAMBO = _mb(R("params", 0, "Parameters : SAC parameters + N, h, R, f + adversarial weight λ_adv, period K_adv   (r̃ = r)"),
+            ([], [R("adv_update", 1, "every K_adv steps: update the ensemble on NLL(D) + λ_adv E[A(s, a, ŝ') log p_k(ŝ' | s, a)],",
+                    "A = r̂ + γ V(ŝ') − Q(s, a),  ŝ' ~ p_k(· | s, π(s))   (the model learns to lower the value of the policy)")]), [], CRITIC_PLAIN)
+MOOSE = _mb(R("params", 0, "Parameters : SAC parameters + N, h, R, f + penalty λ, VAE steps V"),
+            ([R("vae_pre", 0, "Train a VAE G_ω(a | s) on D for V steps;  e(s, a) = ‖G_ω(s, a) − a‖² measures how far (s, a) is from the data")],
+             [R("penalty", 2, "r̃ ← r − λ e(s, a) / mean_D e   (reconstruction error as the out-of-distribution penalty)")]), [], CRITIC_PLAIN)
+
+MAPLE = (MB_HEAD[:1] + [R("input", 0, "Input  : context policy π(a | s, z; θ), critics Q_i(s, z, a), z = f_ψ(last k transitions), dynamics ensemble {p_k}_{k ≤ N}"),
+         MB_HEAD[2], R("params", 0, "Parameters : MOPO parameters (N, h, R, f, λ) + context length k, context size"), MODEL_TRAIN, DMODEL, G_LOOP,
+         R("if_rollout", 1, "every R steps: from states of D roll π for h steps in ONE member p_k per rollout (k drawn once), z updated from the model transitions"),
+         R("penalty", 2, "r̃ ← r − λ max_k ‖σ_k(s, a)‖   (as MOPO; the policy must infer the member from z)"),
+         MB_SAMPLE, MIX, SAC_TARGET, CRITIC_PLAIN] + MB_TAIL + [EVAL, END_G, FINAL])
+
+BREMEN = [
+    DATA,
+    R("input", 0, "Input  : Gaussian policy π(a | s; θ), value network V(s; ψ), probabilistic dynamics ensemble {p_k}_{k ≤ N}"),
+    R("params", 0, "Parameters : N, rollouts per iteration M, horizon h, trust region δ, GAE λ, value epochs"),
+    MODEL_TRAIN,
+    R("bc_init", 0, "Initialize π by behavior cloning on D (maximize log π(a | s))   (the trust region keeps π near this start)"),
+    R("g_loop", 0, "for i = 1, I do   (TRPO iterations on imagined rollouts;  I = budget / (M h))"),
+    R("rollout", 1, "From M states of D roll π for h steps, one ensemble member p_k per rollout (no real environment interaction)"),
+    P("gae", 1, "Compute advantages Â_t by GAE(γ, λ) with V(s; ψ)"),
+    P("trpo", 1, "θ ← argmax_θ E[π_θ(a | s) / π_old(a | s) Â]  s.t.  KL(π_old ‖ π_θ) ≤ δ   (conjugate gradient + line search)"),
+    P("value", 1, "Update V on (V(s_t; ψ) − R̂_t)² for a few epochs"),
+    EVAL, END_G, FINAL,
+]
+
+
 def catalog():
     return {
         "BCQ": (BCQ, "TD3", "생성 모델(VAE)로 데이터 근처 행동만 + perturbation"),
@@ -179,4 +236,11 @@ def catalog():
         "PRDC": (PRDC, "TD3", "데이터셋 행동과의 거리 정규화(최근접 탐색)"),
         "IQL (Implicit Q-Learning)": (IQL, "SAC", "expectile 회귀로 데이터 안에서만 가치 학습"),
         "Decision Transformer": (DT, "-", "반환 조건부 sequence 모델링 (오프라인)"),
+        "MOPO": (MOPO, "W01 + F12", "모델 불확실성을 보상에서 빼고 SAC"),
+        "COMBO": (COMBO, "J03", "모델 rollout + CQL식 보수 정규화"),
+        "MOBILE": (MOBILE, "K06", "모델 앙상블 간 Bellman 불일치를 벌점"),
+        "RAMBO": (RAMBO, "K06", "적대적으로 학습한 모델로 보수적 rollout"),
+        "MOOSE": (MOOSE, "J01", "VAE 재구성 오차로 OOD 판단"),
+        "BREMEN": (BREMEN, "W01", "모델 앙상블 + 행동 정책 근처 TRPO, 배포 효율"),
+        "MAPLE": (MAPLE, "K06", "적응형 정책(문맥 인코더)으로 모델 불확실성 대응"),
     }

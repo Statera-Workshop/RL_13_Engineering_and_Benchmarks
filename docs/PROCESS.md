@@ -138,3 +138,30 @@ README는 손으로 고치지 않는다. `tools\make_repo_readme.py`가 다음 �
 
 엑셀 '저장소' 시트의 시험 순서를 따른다: 01 → 02 → 03 → 04 → 05 → 08 → 10 → 06 → 09 → 11 → 07 → 12.
 WG-RL-13은 처음부터 함께 유지하며, 다른 저장소의 도구가 바뀔 때마다 같이 올린다.
+
+## 조정 sweep (rl15부터)
+
+- `tools/run_variant.py <파일> --tag <이름> --set 키=값 ... --seed s --out <저장소 밖 폴더>\runs`: 공개 파일을 고치지 않고 CFG만 바꿔 실행한다.
+  결과는 `<NAME>__<tag>/seed<s>/`에 쌓이고 `collect_results.py <폴더> --seeds 0-2`로 `runs/_tuning_s0-2.csv`를 만든다.
+- 고를 값이 정해지면 `build_single.py`의 CFG를 바꿔 다시 생성하고, 해당 모델만 `runs\<NAME>`·큐 상태의 `.done`을 지워 다시 돌린다.
+- 매니페스트에는 각 저장소 README.md(발행 때 다시 만들어짐)와 MUJOCO_LOG.TXT를 넣지 않는다.
+
+## 모델 기반 오프라인 (WG-RL-09 2차, rl16부터)
+
+- K02 COMBO, K04 MOBILE, K05 MOOSE, K06 MOPO, K07 RAMBO는 같은 핵심을 쓴다: 확률적 동역학 앙상블(멤버 7개)을 D로 학습 →
+  R step마다 D의 상태에서 h step rollout → D와 D_model을 f : 1 − f로 섞어 SAC. 방법마다 다른 것은 벌점(보상·Bellman 목표·보수 항·적대적 모델)뿐이다.
+- 종료 함수는 알려진 것으로 둔다. MountainCarContinuous는 보상 식(목표 +100, 행동 비용)도 알려진 것으로 쓴다: 학습한 보상은 드문 +100을 맞추지 못해
+  rollout이 행동 비용만 보게 되고 정책이 '가만히 있기'로 간다(작업 공간 점검). 같은 이유로 MCC의 실제 데이터 비율 f = 0.8(HalfCheetah 0.5).
+- K03 MAPLE: MOPO 핵심 + 문맥(최근 4개 전이 → MLP z) 정책·critic, rollout마다 멤버 하나로 고정. 실제 환경에서도 직전 전이로 문맥을 만든다.
+- K01 BREMEN: 앙상블 + BC 시작 + 상상 rollout 위 TRPO(신뢰 영역 δ = 0.05). `--steps`는 상상 표본 수, 반복 수 = 예산 / (rollout 수 × h).
+
+## 학습 확인 방침 (2026-12-14부터, rl18)
+
+목표는 전체 Taxonomy 모델의 코드를 먼저 공개하고 '학습이 되는지'만 확인하는 것이다. 정식 조정(시드 0-2)·보고(10-14)는 2027년에 저장소별로 한다.
+
+1. `wg_check.bat <저장소> [ID 목록 or all] [동시 수]`: 순서 점검 → smoke → 파일마다 시드 1, 예산 25% (`tools/learning_check.py queue`) →
+   `runs\_check\`(발행 안 됨) → `results/learning_check.csv` → README 'Learning check' 표.
+2. 판정: 오프라인은 normalized ≥ 50, 그 밖은 판정 기준 통과 또는 최종 평균이 처음 10% episode 평균보다 뚜렷이 높음(향상 ≥ 0.1 × 규모).
+3. 실패해도 조정·sweep 하지 않고 'needs tuning (2027)'으로 남긴다.
+4. 발행: `wg_publish.bat <저장소> <태그> smoke` (정식 결과가 있으면 report).
+

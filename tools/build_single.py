@@ -40,7 +40,8 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "A2C": "F03", "PPO": "F08", "DDPG": "F09", "TD3": "F10", "SAC": "F12", "BC (Q-filter)": "H02",
          "DDPG + PER": "F13", "DDPG + n-step": "F14", "DDPG + PER + n-step": "F15", "DDPGfD": "H14", "TD3fD": "H15",
          "BCQ": "J01", "Discrete BCQ": "J02", "CQL": "J03", "CRR": "J04", "EDAC": "J05", "MCQ": "J06", "PLAS": "J07",
-         "PRDC": "J08", "IQL (Implicit Q-Learning)": "J09", "Decision Transformer": "L06"}
+         "PRDC": "J08", "IQL (Implicit Q-Learning)": "J09", "Decision Transformer": "L06",
+         "COMBO": "K02", "MOBILE": "K04", "MOOSE": "K05", "MOPO": "K06", "RAMBO": "K07", "MAPLE": "K03", "BREMEN": "K01"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
 
 
@@ -132,6 +133,14 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("PRDC", "PRDC", dict(OFF, method="prdc"), ["mcc", "hc"]),
     ("IQL (Implicit Q-Learning)", "IQL", dict(OFF, method="iql"), ["mcc", "hc"]),
     ("Decision Transformer", "Decision_Transformer", dict(OFF, method="dt"), ["mc", "mcc"]),
+    # WG-RL-09 2차: 모델 기반 오프라인 (동역학 앙상블 + rollout + SAC 공통 핵심)
+    ("COMBO", "COMBO", dict(OFF, method="combo"), ["mcc", "hc"]),
+    ("MOBILE", "MOBILE", dict(OFF, method="mobile"), ["mcc", "hc"]),
+    ("MOOSE", "MOOSE", dict(OFF, method="moose"), ["mcc", "hc"]),
+    ("MOPO", "MOPO", dict(OFF, method="mopo"), ["mcc", "hc"]),
+    ("RAMBO", "RAMBO", dict(OFF, method="rambo"), ["mcc", "hc"]),
+    ("MAPLE", "MAPLE", dict(OFF, method="maple"), ["mcc", "hc"]),
+    ("BREMEN", "BREMEN", dict(OFF, method="bremen"), ["mcc", "hc"]),
 ]
 
 CFG = {
@@ -219,7 +228,17 @@ OFF_EXTRA = {
     "iql": dict(lr_actor=3e-4, lr_critic=3e-4, expectile=0.7, beta=3.0, w_max=100.0),
     "dt": dict(total_steps=30_000, batch_size=64, lr=1e-4, context=20, d_model=128, n_layer=3, n_head=1, return_scale=100.0),
 }
-DT_TARGET = {"mc": -100.0, "mcc": 95.0}   # 목표 반환 R_target: 데이터셋 규칙 정책(약 −113 / 92)보다 조금 높게
+DT_TARGET = {"mc": -100.0, "mcc": 95.0}
+MB_BASE = dict(lr_actor=3e-4, lr_critic=3e-4, lr_model=1e-3, model_n=7, model_hidden=200, real_ratio=0.5,
+               rollout_freq=1000, model_retain=5)
+MB_GAME = {"mcc": dict(model_steps=10_000, rollout_batch=2000, horizon=10, real_ratio=0.8),   # MCC: 드문 목표 보상은 실제 데이터에 있다
+           "hc": dict(model_steps=30_000, rollout_batch=5000, horizon=5)}
+MB_EXTRA = {"mopo": dict(penalty=1.0), "combo": dict(penalty=1.0, n_sample=10), "mobile": dict(penalty=0.5),
+            "rambo": dict(penalty=0.0, adv_freq=1000, adv_steps=50, adv_weight=3e-4), "moose": dict(penalty=1.0, vae_steps=20_000),
+            "maple": dict(penalty=0.25, ctx_len=4, z_dim=16),
+            "bremen": dict(rollout_batch=200, max_kl=0.05, gae_lambda=0.95, vf_lr=1e-3, vf_epochs=5, eval_interval=25)}
+BREMEN_GAME = {"mcc": dict(horizon=200, bc_init_steps=10_000, total_steps=12_000_000),     # 300 반복 × 200 rollout × h
+               "hc": dict(horizon=250, bc_init_steps=20_000, total_steps=15_000_000)}   # 목표 반환 R_target: 데이터셋 규칙 정책(약 −113 / 92)보다 조금 높게
 
 EXTRA = {   # 기능별로 CFG에 더하는 값
     "per": dict(per_alpha=0.6, per_beta0=0.4),
@@ -1776,7 +1795,13 @@ def make_cfg(family, game, feat):
         if feat["mode"] == "r2d3":
             c.update(demo_episodes=20, demo_ratio=0.25)
     elif family == "offline":
-        c.update(OFF_EXTRA[feat["method"]])
+        if feat["method"] in MB_EXTRA:
+            c.update({**MB_BASE, **MB_GAME[game], **MB_EXTRA[feat["method"]]})
+            if feat["method"] == "bremen":
+                c.update(BREMEN_GAME[game])
+                c.pop("real_ratio")
+        else:
+            c.update(OFF_EXTRA[feat["method"]])
         if feat["method"] == "plas" and game == "hc":
             c["vae_steps"] = 50_000
         if feat["method"] == "dt":

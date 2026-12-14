@@ -142,7 +142,7 @@ class QNet(nn.Module):
         if self.discrete:
             return self.body(self.enc(x))
         return self.body(torch.cat([self.enc(x), a], dim=-1)).squeeze(-1)
-#@if method in ("cql", "crr", "edac", "mcq", "iql")
+#@if method in ("cql", "crr", "edac", "mcq", "iql", "mopo", "combo", "mobile", "rambo", "moose", "maple", "bremen")
 
 
 class GaussianActor(nn.Module):
@@ -174,7 +174,7 @@ class GaussianActor(nn.Module):
         logp = (-0.5 * ((u - mu) / log_std.exp()) ** 2 - log_std - 0.5 * np.log(2 * np.pi)).sum(-1)
         return logp - (2 * (np.log(2) - u - F.softplus(-2 * u))).sum(-1)      # tanh 보정
 #@endif
-#@if method in ("bcq", "mcq", "plas")
+#@if method in ("bcq", "mcq", "plas", "moose")
 
 
 class VAE(nn.Module):
@@ -268,6 +268,124 @@ class DecisionTransformer(nn.Module):
 #@endif
 
 
+#@if method in ("mopo", "combo", "mobile", "rambo", "moose", "maple", "bremen")
+
+
+class Ensemble(nn.Module):
+    """확률적 동역학 앙상블 (s, a) → N(Δs, r): 멤버 N개를 batched 행렬곱으로 한 번에 계산. 출력은 정규화 공간."""
+
+    def __init__(self, enc, obs_dim, act_dim, hidden, n, data):
+        super().__init__()
+        self.enc, self.n = enc, n
+        dims = [enc.out_dim + act_dim, hidden, hidden, hidden, 2 * (obs_dim + 1)]
+        self.W = nn.ParameterList([nn.Parameter(torch.randn(n, i, o) / np.sqrt(i)) for i, o in zip(dims[:-1], dims[1:])])
+        self.b = nn.ParameterList([nn.Parameter(torch.zeros(n, 1, o)) for o in dims[1:]])
+        self.max_lv = nn.Parameter(torch.full((1, 1, obs_dim + 1), 0.5))
+        self.min_lv = nn.Parameter(torch.full((1, 1, obs_dim + 1), -10.0))
+        tgt = torch.cat([data["next_obs"] - data["obs"], data["rew"].unsqueeze(-1)], -1)
+        self.register_buffer("t_mean", tgt.mean(0))
+        self.register_buffer("t_std", tgt.std(0) + 1e-6)
+
+    def forward(self, x, a):
+        h = torch.cat([self.enc(x), a], -1)
+        if h.dim() == 2:
+            h = h.unsqueeze(0).expand(self.n, -1, -1)
+        for i, (W, b) in enumerate(zip(self.W, self.b)):
+            h = torch.baddbmm(b, h, W)
+            if i < len(self.W) - 1:
+                h = F.silu(h)
+        mean, lv = h.chunk(2, -1)
+        lv = self.max_lv - F.softplus(self.max_lv - lv)
+        return mean, self.min_lv + F.softplus(lv - self.min_lv)
+
+    def target(self, x, a, x2, r):
+        return (torch.cat([x2 - x, r.unsqueeze(-1)], -1) - self.t_mean) / self.t_std
+
+    def nll(self, x, a, x2, r):
+        """Gaussian 음의 로그우도 (멤버마다 다른 minibatch: x는 (N, B, obs))."""
+        mean, lv = self(x, a)
+        return (((mean - self.target(x, a, x2, r)) ** 2) * torch.exp(-lv) + lv).mean() + 0.01 * (self.max_lv.sum() - self.min_lv.sum())
+
+#@if method in ("maple", "bremen")
+    def sample(self, x, a, idx=None):
+        """멤버 하나로 다음 상태·보상 표본 (idx가 없으면 무작위). 반환: s', r, 멤버 번호, 멤버별 평균·표준편차(원래 단위)."""
+        mean, lv = self(x, a)
+        std = (0.5 * lv).exp()
+        if idx is None:
+            idx = torch.randint(0, self.n, (x.shape[0],), device=x.device)
+#@else
+    def sample(self, x, a):
+        """무작위 멤버 하나로 다음 상태·보상 표본. 반환: s', r, 멤버 번호, 멤버별 평균·표준편차(원래 단위)."""
+        mean, lv = self(x, a)
+        std = (0.5 * lv).exp()
+        idx = torch.randint(0, self.n, (x.shape[0],), device=x.device)
+#@endif
+        ar = torch.arange(x.shape[0], device=x.device)
+        z = mean[idx, ar] + std[idx, ar] * torch.randn_like(mean[0])
+        out = z * self.t_std + self.t_mean
+        return x + out[:, :-1], out[:, -1], idx, mean * self.t_std + self.t_mean, std * self.t_std
+
+
+#@if method == "maple"
+class CtxEncoder(nn.Module):
+    """MAPLE 입력 [s, 문맥]: 상태는 데이터셋 정규화, 문맥(최근 k개 전이)은 MLP로 z(차원 z_dim)."""
+
+    def __init__(self, base, ctx_dim, z_dim, hidden):
+        super().__init__()
+        self.base, self.obs_dim = base, base.out_dim
+        self.f = nn.Sequential(nn.Linear(ctx_dim, hidden), nn.ReLU(), nn.Linear(hidden, z_dim), nn.Tanh())
+        self.out_dim = base.out_dim + z_dim
+
+    def forward(self, x):
+        return torch.cat([self.base(x[..., :self.obs_dim]), self.f(x[..., self.obs_dim:])], -1)
+
+
+def transition_feature(s, a, r, s2):
+    return torch.cat([s, a, r.unsqueeze(-1), s2 - s], -1)
+
+
+#@endif
+class TensorBuffer:
+    """모델 rollout 버퍼 D_model (GPU 텐서 원형 버퍼)."""
+
+    def __init__(self, cap, obs_dim, act_dim, device):
+        self.cap, self.n, self.i = cap, 0, 0
+        self.d = dict(s=torch.zeros(cap, obs_dim, device=device), a=torch.zeros(cap, act_dim, device=device),
+                      r=torch.zeros(cap, device=device), s2=torch.zeros(cap, obs_dim, device=device), d=torch.zeros(cap, device=device))
+
+    def add(self, **kw):
+        k = len(kw["r"])
+        idx = (self.i + torch.arange(k, device=kw["r"].device)) % self.cap
+        for key, v in kw.items():
+            self.d[key][idx] = v
+        self.i, self.n = (self.i + k) % self.cap, min(self.n + k, self.cap)
+
+    def sample(self, k):
+        i = torch.randint(0, self.n, (k,), device=self.d["r"].device)
+        return tuple(self.d[key][i] for key in ("s", "a", "r", "s2", "d"))
+
+
+def model_reward(x, u, x2, r_pred):
+#@if game == "mcc"
+    """MountainCarContinuous: 보상 식이 알려져 있으므로(목표 도달 +100, 행동 비용 0.1 a²) 그 식을 쓴다.
+    학습한 보상은 드문 +100을 맞추지 못해 rollout이 행동 비용만 보게 된다(작업 공간 점검에서 확인)."""
+    return 100.0 * model_done(x2) - 0.1 * (u ** 2).sum(-1)
+#@else
+    """학습한 보상 (평균 예측의 표본)."""
+    return r_pred
+#@endif
+
+
+def model_done(s2):
+    """종료 함수는 알려진 것으로 둔다 (MBPO·MOPO와 같음)."""
+#@if game == "mcc"
+    return ((s2[:, 0] >= 0.45) & (s2[:, 1] >= 0)).float()
+#@else
+    return torch.zeros(len(s2), device=s2.device)
+#@endif
+#@endif
+
+
 class OfflineRecorder(Recorder):
     """summary.json에 관문 값(데이터 수집 정책·BC 기준선·정규화 점수)을 더한다."""
     extra = {}
@@ -297,6 +415,14 @@ def train(seed, total_steps, out_dir, device, name):
     if quick:                                     # 의사코드 밖: smoke 등 짧은 실행은 데이터·평가를 줄인다
         cfg.update(data_episodes=6, eval_runs=2, eval_episodes=1, bc_steps=200, vae_steps=200, eval_interval=1000)
         print("[quick] small budget: dataset, BC baseline and evaluation are reduced", flush=True)
+#@if method == "bremen"
+    if quick:
+        cfg.update(model_steps=200, rollout_batch=20, horizon=20, bc_init_steps=200, eval_interval=3)
+#@endif
+#@if method in ("mopo", "combo", "mobile", "rambo", "moose", "maple")
+    if quick:
+        cfg.update(model_steps=200, rollout_batch=200, rollout_freq=500, adv_freq=500, adv_steps=5)
+#@endif
     seed_everything(seed)
     rng = np.random.default_rng(seed)
     env = make_env()
@@ -407,6 +533,91 @@ def train(seed, total_steps, out_dir, device, name):
 
     def q_all(nets, x, a):
         return torch.stack([qn(x, a) for qn in nets])          # (n_critics, B)
+
+    @torch.no_grad()
+    def policy(s):
+        return actor(to_t([s], device))[2][0].cpu().numpy()
+#@elif method in ("mopo", "combo", "mobile", "rambo", "moose", "maple")
+#@if method == "maple"
+    # [PC:input] context policy, context critics, dynamics ensemble
+    k_ctx = cfg["ctx_len"]
+    F_dim = 2 * enc.out_dim + act_dim + 1
+    feat = transition_feature(T["obs"], T["act"], T["rew"], T["next_obs"])
+    ep_first = torch.as_tensor(np.concatenate([[e[0]] * e[1] for e in eps]), device=device)
+    ar_n = torch.arange(N, device=device)
+    hist = []
+    for j in range(k_ctx, 0, -1):                 # 문맥 = 같은 episode 안의 직전 k개 전이 (모자라면 0)
+        src = ar_n - j
+        hist.append(torch.where((src >= ep_first).unsqueeze(-1), feat[src.clamp(min=0)], torch.zeros_like(feat)))
+    ctx = torch.cat(hist, -1)
+    ctx2 = torch.cat([ctx[:, F_dim:], feat], -1)
+    T["obs_full"], T["next_full"] = torch.cat([T["obs"], ctx], -1), torch.cat([T["next_obs"], ctx2], -1)
+    actor = GaussianActor(CtxEncoder(enc, k_ctx * F_dim, cfg["z_dim"], 64), act_dim, H).to(device)
+    qs = nn.ModuleList([QNet(CtxEncoder(enc, k_ctx * F_dim, cfg["z_dim"], 64), act_dim, H) for _ in range(2)]).to(device)
+#@else
+    # [PC:input] policy, twin critics, dynamics ensemble
+    actor = GaussianActor(enc, act_dim, H).to(device)
+    qs = nn.ModuleList([QNet(enc, act_dim, H) for _ in range(2)]).to(device)
+#@endif
+    model = Ensemble(enc, enc.out_dim, act_dim, cfg["model_hidden"], cfg["model_n"], T).to(device)
+    # [PC:target] target critics
+    qs_t = copy_of(qs)
+    # [PC:params] parameters
+    opt_a = optim.Adam(actor.parameters(), lr=cfg["lr_actor"])
+    opt_q = optim.Adam(qs.parameters(), lr=cfg["lr_critic"])
+    opt_m = optim.Adam(model.parameters(), lr=cfg["lr_model"], weight_decay=1e-5)
+    log_alpha = torch.zeros(1, device=device, requires_grad=True)
+    opt_al = optim.Adam([log_alpha], lr=cfg["lr_actor"])
+    h_target = -float(act_dim)
+    lam = cfg["penalty"]
+#@if method == "moose"
+    vae = VAE(enc, act_dim, H, 2 * act_dim).to(device)
+    opt_v = optim.Adam(vae.parameters(), lr=cfg["lr_critic"])
+#@endif
+
+    def q_all(nets, x, a):
+        return torch.stack([qn(x, a) for qn in nets])
+#@if method == "maple"
+
+    def make_ctx_policy():
+        """실제 환경에서도 직전 k개 전이로 문맥을 만든다 (상태를 가진 정책)."""
+        st = dict(c=torch.zeros(1, k_ctx * F_dim, device=device), s=None, a=None)
+
+        @torch.no_grad()
+        def act(s, r_prev=None):
+            x = to_t([s], device)
+            if st["s"] is not None:
+                f = transition_feature(st["s"], st["a"], torch.tensor([float(r_prev)], device=device), x)
+                st["c"] = torch.cat([st["c"][:, F_dim:], f], -1)
+            a = actor(torch.cat([x, st["c"]], -1))[2]
+            st["s"], st["a"] = x, a
+            return a[0].cpu().numpy()
+        return act
+#@else
+
+    @torch.no_grad()
+    def policy(s):
+        return actor(to_t([s], device))[2][0].cpu().numpy()
+#@endif
+#@elif method == "bremen"
+    # [PC:input] Gaussian policy, value network, dynamics ensemble
+    actor = GaussianActor(enc, act_dim, H).to(device)
+    vnet = QNet(enc, 0, H).to(device)
+    model = Ensemble(enc, enc.out_dim, act_dim, cfg["model_hidden"], cfg["model_n"], T).to(device)
+    # [PC:params] parameters
+    opt_m = optim.Adam(model.parameters(), lr=cfg["lr_model"], weight_decay=1e-5)
+    opt_b = optim.Adam(actor.parameters(), lr=1e-3)
+    opt_v = optim.Adam(vnet.parameters(), lr=cfg["vf_lr"])
+    pparams = list(actor.body.parameters())
+    spi = cfg["rollout_batch"] * cfg["horizon"]          # 반복마다 상상 표본 수
+    no_act = torch.zeros(spi + cfg["rollout_batch"], 0, device=device)
+
+    def flat_grad(y, create_graph=False):
+        return torch.cat([g.reshape(-1) for g in torch.autograd.grad(y, pparams, create_graph=create_graph)])
+
+    def kl_to(x, mu_o, ls_o):
+        mu, ls = actor.dist(x)
+        return (ls - ls_o + ((2 * ls_o).exp() + (mu_o - mu) ** 2) / (2 * (2 * ls).exp()) - 0.5).sum(-1).mean()
 
     @torch.no_grad()
     def policy(s):
@@ -544,6 +755,9 @@ def train(seed, total_steps, out_dir, device, name):
 #@if method == "dt"
     method_is_dt = True
     make_policy = make_dt_policy
+#@elif method == "maple"
+    method_is_dt = True                           # 정책이 (s, 직전 보상)을 받는다
+    make_policy = make_ctx_policy
 #@else
     method_is_dt = False
     make_policy = lambda: policy
@@ -558,6 +772,59 @@ def train(seed, total_steps, out_dir, device, name):
         loss_v.backward()
         opt_v.step()
     print(f"[vae] pre-trained {cfg['vae_steps']} steps loss={loss_v.detach().item():.4f}", flush=True)
+#@endif
+#@if method == "bremen"
+
+    # [PC:model_train] ensemble maximum likelihood on D
+    for v in range(cfg["model_steps"]):
+        i = torch.as_tensor(rng.integers(0, N, size=(cfg["model_n"], B)), device=device)
+        loss_m = model.nll(T["obs"][i], T["act"][i], T["next_obs"][i], T["rew"][i])
+        opt_m.zero_grad()
+        loss_m.backward()
+        opt_m.step()
+    print(f"[model] {cfg['model_steps']} steps nll={loss_m.item():.3f}", flush=True)
+    # [PC:bc_init] behavior-cloning start
+    for v in range(cfg["bc_init_steps"]):
+        s, a, _, _, _ = batch()
+        loss_b = -actor.log_prob(s, a).mean()
+        opt_b.zero_grad()
+        loss_b.backward()
+        opt_b.step()
+    print(f"[bc init] {cfg['bc_init_steps']} steps nll={loss_b.item():.3f}", flush=True)
+    total_steps = max(1, total_steps // spi)             # 반복 수 I = 예산 / (rollout 수 × h)
+#@endif
+#@if method in ("mopo", "combo", "mobile", "rambo", "moose", "maple")
+
+    # [PC:model_train] ensemble maximum likelihood on D
+    for v in range(cfg["model_steps"]):
+        i = torch.as_tensor(rng.integers(0, N, size=(cfg["model_n"], B)), device=device)
+        loss_m = model.nll(T["obs"][i], T["act"][i], T["next_obs"][i], T["rew"][i])
+        opt_m.zero_grad()
+        loss_m.backward()
+        opt_m.step()
+    with torch.no_grad():
+        i = torch.as_tensor(rng.integers(0, N, size=2048), device=device)
+        mean, _ = model(T["obs"][i], T["act"][i])
+        mse = ((mean - model.target(T["obs"][i], T["act"][i], T["next_obs"][i], T["rew"][i])) ** 2).mean().item()
+    print(f"[model] {cfg['model_steps']} steps nll={loss_m.item():.3f} mse(normalized)={mse:.4f}", flush=True)
+#@if method == "moose"
+    # [PC:vae_pre] behavior VAE (reconstruction error = distance from the data)
+    for v in range(cfg["vae_steps"]):
+        s, a, _, _, _ = batch()
+        loss_v = vae.loss(s, a)
+        opt_v.zero_grad()
+        loss_v.backward()
+        opt_v.step()
+    with torch.no_grad():
+        s, a, _, _, _ = batch(2048)
+        err_scale = ((vae(s, a)[0] - a) ** 2).sum(-1).mean().item() + 1e-6
+#@endif
+    # [PC:dmodel] empty model buffer
+#@if method == "maple"
+    D_model = TensorBuffer(cfg["rollout_batch"] * cfg["horizon"] * cfg["model_retain"], T["obs_full"].shape[1], act_dim, device)
+#@else
+    D_model = TensorBuffer(cfg["rollout_batch"] * cfg["horizon"] * cfg["model_retain"], enc.out_dim, act_dim, device)
+#@endif
 #@endif
 
     t0 = time.time()
@@ -579,7 +846,7 @@ def train(seed, total_steps, out_dir, device, name):
         torch.nn.utils.clip_grad_norm_(model.parameters(), 0.25)
         opt.step()
         info = f"loss={loss.detach().item():.4f}"
-#@else
+#@elif method not in ("mopo", "combo", "mobile", "rambo", "moose", "maple", "bremen")
         # [PC:sample] minibatch from D
         s, a, r, s2, d = batch()
 #@endif
@@ -726,6 +993,194 @@ def train(seed, total_steps, out_dir, device, name):
         # [PC:soft_update] soft target update
         soft(qs, qs_t)
         info = f"loss_q={loss_q.detach().item():.3f} alpha={alpha.detach().item():.3f}" + info_extra
+#@elif method in ("mopo", "combo", "mobile", "rambo", "moose", "maple")
+        # [PC:if_rollout] model rollouts from dataset states
+        if g % cfg["rollout_freq"] == 1 or cfg["rollout_freq"] == 1:
+            with torch.no_grad():
+#@if method == "maple"
+                xf = T["obs_full"][torch.as_tensor(rng.integers(0, N, size=cfg["rollout_batch"]), device=device)]
+                member = torch.randint(0, cfg["model_n"], (len(xf),), device=device)    # rollout마다 멤버 하나로 고정
+                for h in range(cfg["horizon"]):
+                    x = xf[:, :enc.out_dim]
+                    u = actor(xf)[0]
+                    x2, rr, _, m_mean, m_std = model.sample(x, u, member)
+                    rr = model_reward(x, u, x2, rr)
+                    f_new = transition_feature(x, u, rr, x2)            # 문맥에는 벌점 전 보상
+                    # [PC:penalty] uncertainty penalty
+                    rr = rr - lam * m_std.norm(dim=-1).max(0).values
+                    dd = model_done(x2)
+                    x2f = torch.cat([x2, xf[:, enc.out_dim + F_dim:], f_new], -1)
+                    D_model.add(s=xf, a=u, r=rr, s2=x2f, d=dd)
+                    keep = dd == 0
+                    xf, member = x2f[keep], member[keep]
+                    if len(xf) == 0:
+                        break
+#@else
+                x = T["obs"][torch.as_tensor(rng.integers(0, N, size=cfg["rollout_batch"]), device=device)]
+                for h in range(cfg["horizon"]):
+                    u = actor(x)[0]
+                    x2, rr, _, m_mean, m_std = model.sample(x, u)
+                    rr = model_reward(x, u, x2, rr)
+#@if method == "mopo"
+                    # [PC:penalty] uncertainty penalty
+                    rr = rr - lam * m_std.norm(dim=-1).max(0).values
+#@elif method == "moose"
+                    # [PC:penalty] reconstruction-error penalty
+                    rr = rr - lam * ((vae(x, u)[0] - u) ** 2).sum(-1) / err_scale
+#@endif
+                    dd = model_done(x2)
+                    D_model.add(s=x, a=u, r=rr, s2=x2, d=dd)
+                    x = x2[dd == 0]
+                    if len(x) == 0:
+                        break
+#@endif
+#@if method == "rambo"
+        # [PC:adv_update] adversarial model update
+        if g % cfg["adv_freq"] == 0:
+            for _ in range(cfg["adv_steps"]):
+                i = torch.as_tensor(rng.integers(0, N, size=(cfg["model_n"], B)), device=device)
+                loss_nll = model.nll(T["obs"][i], T["act"][i], T["next_obs"][i], T["rew"][i])
+                x = batch()[0]
+                with torch.no_grad():
+                    u = actor(x)[0]
+                    x2, rr, idx, _, _ = model.sample(x, u)
+                    rr_used = model_reward(x, u, x2, rr)
+                    v2 = q_all(qs, x2, actor(x2)[0]).min(0).values
+                    adv = rr_used + gamma * (1 - model_done(x2)) * v2 - q_all(qs, x, u).min(0).values
+                    adv = (adv - adv.mean()) / (adv.std() + 1e-6)
+                mean, lv = model(x, u)
+                ar = torch.arange(len(x), device=device)
+                tgt = model.target(x, u, x2, rr)
+                logp = -0.5 * (((tgt - mean[idx, ar]) ** 2) * torch.exp(-lv[idx, ar]) + lv[idx, ar]).sum(-1)
+                loss_m = loss_nll + cfg["adv_weight"] * (adv * logp).mean()
+                opt_m.zero_grad()
+                loss_m.backward()
+                opt_m.step()
+#@endif
+        # [PC:sample] real minibatch from D
+        s, a, r, s2, d = batch()
+#@if method == "maple"
+        i = torch.as_tensor(rng.integers(0, N, size=B), device=device)
+        s, a, r, s2, d = T["obs_full"][i], T["act"][i], T["rew"][i], T["next_full"][i], T["done"][i]
+#@endif
+        # [PC:mix] real and model minibatch
+        nr = int(B * cfg["real_ratio"])
+        mb = D_model.sample(B - nr)
+        s, a, r, s2, d = [torch.cat([x[:nr], y]) for x, y in zip((s, a, r, s2, d), mb)]
+        is_model = torch.cat([torch.zeros(nr, device=device), torch.ones(B - nr, device=device)])
+        alpha = log_alpha.exp().detach()
+        # [PC:targets] soft target
+        with torch.no_grad():
+            a2, logp2, _ = actor(s2)
+            y = r + gamma * (1 - d) * (q_all(qs_t, s2, a2).min(0).values - alpha * logp2)
+#@if method == "mobile"
+            # [PC:penalty] Bellman-target spread over the ensemble
+            _, _, _, m_mean, _ = model.sample(s, a)
+            s2_i = s.unsqueeze(0) + m_mean[..., :-1]
+            a2_i, lp_i, _ = actor(s2_i.reshape(-1, s.shape[1]))
+            v_i = (q_all(qs_t, s2_i.reshape(-1, s.shape[1]), a2_i).min(0).values - alpha * lp_i).view(cfg["model_n"], -1)
+            s2_flat = s2_i.reshape(-1, s.shape[1])
+            r_i = model_reward(s.repeat(cfg["model_n"], 1), a.repeat(cfg["model_n"], 1), s2_flat, m_mean[..., -1].reshape(-1)).view(cfg["model_n"], -1)
+            y_i = r_i + gamma * (1 - model_done(s2_i.reshape(-1, s.shape[1])).view(cfg["model_n"], -1)) * v_i
+            y = y - lam * is_model * y_i.std(0)
+#@endif
+        q_data = q_all(qs, s, a)
+#@if method == "combo"
+        # [PC:combo_term] conservative term on model states
+        n = cfg["n_sample"]
+        sm = s[nr:].repeat_interleave(n, dim=0)
+        with torch.no_grad():
+            a_rand = torch.rand(len(sm), act_dim, device=device) * 2 - 1
+            a_cur, lp_cur, _ = actor(sm)
+        cat = torch.cat([(q_all(qs, sm, a_rand) + act_dim * np.log(2.0)).view(2, -1, n),
+                         (q_all(qs, sm, a_cur) - lp_cur).view(2, -1, n)], dim=2)
+        pen = (torch.logsumexp(cat, dim=2).mean(1) - q_data[:, :nr].mean(1)).sum()
+        # [PC:critic_update] critic update with the conservative term
+        loss_q = ((q_data - y) ** 2).mean(1).sum() + lam * pen
+#@else
+        # [PC:critic_update] critic update
+        loss_q = ((q_data - y) ** 2).mean(1).sum()
+#@endif
+        opt_q.zero_grad()
+        loss_q.backward()
+        opt_q.step()
+        # [PC:actor_update] actor update
+        a_new, logp, _ = actor(s)
+        loss_a = (alpha * logp - q_all(qs, s, a_new).min(0).values).mean()
+        opt_a.zero_grad()
+        loss_a.backward()
+        opt_a.step()
+        # [PC:alpha_update] temperature update
+        loss_al = -(log_alpha * (logp.detach() + h_target)).mean()
+        opt_al.zero_grad()
+        loss_al.backward()
+        opt_al.step()
+        # [PC:soft_update] soft target update
+        soft(qs, qs_t)
+        info = f"loss_q={loss_q.detach().item():.3f} alpha={alpha.item():.3f} r_model={mb[2].mean().item():.3f}"
+#@elif method == "bremen"
+        # [PC:rollout] imagined rollouts with the current policy
+        with torch.no_grad():
+            x = T["obs"][torch.as_tensor(rng.integers(0, N, size=cfg["rollout_batch"]), device=device)]
+            member = torch.randint(0, cfg["model_n"], (len(x),), device=device)
+            alive = torch.ones(len(x), device=device)
+            S, A, Rw, M = [], [], [], []
+            for t in range(cfg["horizon"]):
+                u = actor(x)[0]
+                x2, rr, _, _, _ = model.sample(x, u, member)
+                rr = model_reward(x, u, x2, rr)
+                S.append(x)
+                A.append(u)
+                Rw.append(rr * alive)
+                M.append(alive.clone())
+                alive = alive * (1 - model_done(x2))
+                x = x2
+            S, A, Rw, M = torch.stack(S), torch.stack(A), torch.stack(Rw), torch.stack(M)          # (h, B, ...)
+            # [PC:gae] advantages
+            V = vnet(torch.cat([S.reshape(spi, -1), x]), no_act).view(cfg["horizon"] + 1, -1)
+            adv = torch.zeros_like(Rw)
+            last = torch.zeros(len(x), device=device)
+            for t in reversed(range(cfg["horizon"])):
+                nxt_alive = M[t + 1] if t + 1 < cfg["horizon"] else alive
+                delta = Rw[t] + gamma * nxt_alive * V[t + 1] - V[t]
+                last = delta + gamma * cfg["gae_lambda"] * nxt_alive * last
+                adv[t] = last * M[t]
+            ret = (adv + V[:-1]).reshape(-1)
+            w = M.reshape(-1)
+            Sf, Af, advf = S.reshape(spi, -1), A.reshape(spi, -1), adv.reshape(-1)
+            advf = (advf - advf[w > 0].mean()) / (advf[w > 0].std() + 1e-8) * w
+            lp_old = actor.log_prob(Sf, Af)
+            mu_o, ls_o = actor.dist(Sf)
+        # [PC:trpo] trust-region step
+        surr = lambda: (torch.exp(actor.log_prob(Sf, Af) - lp_old) * advf).sum() / w.sum()
+        g_vec = flat_grad(surr())
+        fvp = lambda v: flat_grad((flat_grad(kl_to(Sf, mu_o, ls_o), create_graph=True) * v).sum()) + 0.1 * v
+        xg, r_cg = torch.zeros_like(g_vec), g_vec.clone()
+        p_cg, rr_cg = r_cg.clone(), r_cg @ r_cg
+        for _ in range(10):                       # conjugate gradient: F x = g
+            Fp = fvp(p_cg)
+            al = rr_cg / (p_cg @ Fp + 1e-10)
+            xg, r_cg = xg + al * p_cg, r_cg - al * Fp
+            rr_new = r_cg @ r_cg
+            p_cg, rr_cg = r_cg + rr_new / rr_cg * p_cg, rr_new
+        step = torch.sqrt(2 * cfg["max_kl"] / (xg @ fvp(xg) + 1e-10)) * xg
+        old = torch.nn.utils.parameters_to_vector(pparams).detach()
+        with torch.no_grad():
+            base = surr().item()
+            for frac in 0.5 ** np.arange(10):     # line search
+                torch.nn.utils.vector_to_parameters(old + frac * step, pparams)
+                if kl_to(Sf, mu_o, ls_o).item() <= cfg["max_kl"] and surr().item() > base:
+                    break
+            else:
+                torch.nn.utils.vector_to_parameters(old, pparams)
+        # [PC:value] value regression
+        for _ in range(cfg["vf_epochs"]):
+            for idx in torch.randperm(spi, device=device).split(1024):
+                loss_v = (((vnet(Sf[idx], no_act[:len(idx)]) - ret[idx]) ** 2) * w[idx]).mean()
+                opt_v.zero_grad()
+                loss_v.backward()
+                opt_v.step()
+        info = f"imagined_return={Rw.sum(0).mean().item():.2f} kl={kl_to(Sf, mu_o, ls_o).item():.4f}"
 #@elif method == "plas"
         # [PC:targets] targets through the VAE decoder
         with torch.no_grad():
