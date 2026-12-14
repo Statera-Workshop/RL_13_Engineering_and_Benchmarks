@@ -1,5 +1,5 @@
 # WG-RL-13: 학습 확인(Learning check) — 시드 1개, 줄인 예산으로 "학습이 되는지"만 본다 (2026-12-14 방침)
-"""python tools/learning_check.py queue   <작업 폴더(RL_WG)> --repo WG-RL-09 [--ids K01,K02] [--frac 0.25] [--seed 1] --queue <큐 파일>
+"""python tools/learning_check.py queue   <작업 폴더(RL_WG)> --repo WG-RL-09 [--ids K | K01+K03] [--frac 0.25] [--seed 1] --queue <큐 파일>
    python tools/learning_check.py collect <작업 폴더(RL_WG)> --repo WG-RL-09
 
 - 실행 결과는 <저장소>/runs/_check/<NAME>/seed<s>/ (runs/는 git에서 빠짐, 정식 결과 수집과 섞이지 않음)
@@ -25,7 +25,7 @@ def files_of(repo: Path, ids):
     out = []
     for p in sorted(repo.glob("*/*.py")):
         mid = p.name.split("_")[0]
-        if ids and mid not in ids:
+        if ids and not any(mid.startswith(i) for i in ids):
             continue
         out.append(p)
     return out
@@ -42,7 +42,7 @@ def budget_of(path: Path, frac: float):
 def cmd_queue(a):
     ws = Path(a.ws).resolve()
     repo = repo_dir(ws, a.repo)
-    ids = set(a.ids.split(",")) if a.ids else None
+    ids = [i for i in re.split(r"[+,;]", a.ids) if i] if a.ids else None   # cmd은 쉼표로 인자를 나누므로 '+' 사용
     out = repo / "runs" / "_check"
     lines = [f"# learning check: {a.repo}, seed {a.seed}, budget = {a.frac} x total_steps (results in runs/_check)"]
     for p in files_of(repo, ids):

@@ -159,7 +159,7 @@ WG-RL-13은 처음부터 함께 유지하며, 다른 저장소의 도구가 바�
 
 목표는 전체 Taxonomy 모델의 코드를 먼저 공개하고 '학습이 되는지'만 확인하는 것이다. 정식 조정(시드 0-2)·보고(10-14)는 2027년에 저장소별로 한다.
 
-1. `wg_check.bat <저장소> [ID 목록 or all] [동시 수]`: 순서 점검 → smoke → 파일마다 시드 1, 예산 25% (`tools/learning_check.py queue`) →
+1. `wg_check.bat <저장소> [ID 앞부분을 +로 연결, 예: K 또는 K01+K03, 또는 all] [동시 수]` (cmd은 쉼표로 인자를 나누므로 쉼표 금지): 순서 점검 → smoke → 파일마다 시드 1, 예산 25% (`tools/learning_check.py queue`) →
    `runs\_check\`(발행 안 됨) → `results/learning_check.csv` → README 'Learning check' 표.
 2. 판정: 오프라인은 normalized ≥ 50, 그 밖은 판정 기준 통과 또는 최종 평균이 처음 10% episode 평균보다 뚜렷이 높음(향상 ≥ 0.1 × 규모).
 3. 실패해도 조정·sweep 하지 않고 'needs tuning (2027)'으로 남긴다.

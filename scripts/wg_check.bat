@@ -1,6 +1,8 @@
 @echo off
 rem ======================================================================
 rem  wg_check.bat <repo> [ids or all] [slots]     e.g.  wg_check.bat WG-RL-06 all 3
+rem    ids: ID prefixes joined with + (no commas: cmd splits arguments at commas)
+rem         e.g. K = every K file, K01+K03 = two files
 rem    learning check (2026-12-14 policy): pseudocode order -> smoke -> one seed at
 rem    25% of the budget per file -> results/learning_check.csv -> README
 rem    runs go to <repo>\runs\_check (not published). Finished runs are skipped.
