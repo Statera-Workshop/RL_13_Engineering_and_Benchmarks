@@ -223,6 +223,27 @@ BREMEN = [
     EVAL, END_G, FINAL,
 ]
 
+# ====================================================================== L07 GTrXL (기준 PPO, WG-RL-10)
+GTRXL = [
+    R("input", 0, "Input  : gated Transformer-XL over the last M observations m_t = (o_{t−M+1}, …, o_t);  heads π(a | m_t; θ), V(m_t; θ)",
+      "(each layer: x ← g(x, Attn(LN(x))),  x ← g(x, MLP(LN(x))),  g = GRU-type gate instead of the residual sum)"),
+    R("params", 0, "Parameters : α, γ, GAE λ, clip ε, epochs K, minibatch size |B|, rollout length L, β_H, memory length M"),
+    R("memory", 0, "Initialize the rollout storage and the episode memory (the last M observations)"),
+    P("counters", 0, "total_step ← 0"),
+    P("ep_loop", 0, "while total_step < num_steps do"),
+    P("t_loop", 1, "for t = 1, L do   (collect a rollout; reset the environment whenever an episode ends)"),
+    R("select", 2, "Sample a_t ~ π(· | m_t; θ)   (the memory window replaces the unobserved velocity)"),
+    R("execute", 2, "Execute a_t, observe r_t, o_{t+1}, d_t;  store (m_t, a_t, r_t, d_t);  append o_{t+1} to the memory"),
+    R("reset", 2, "if the episode ended then reset the environment and clear the memory"),
+    P("end_t", 1, "end for"),
+    P("targets", 1, "δ_t ← r_t + γ (1 − d_t) V(s_{t+1}) − V(s_t),   Â_t ← Σ_l (γλ)^l δ_{t+l},   R̂_t ← Â_t + V(s_t);   π_old ← π_θ"),
+    P("for_j", 1, "for epoch = 1, K do, for each random minibatch B of the rollout"),
+    P("actor_update", 2, "Update the actor on − mean[min(r_t Â_t, clip(r_t, 1 − ε, 1 + ε) Â_t)] − β_H mean[H],  r_t = π_θ(a_t | s_t) / π_old(a_t | s_t)"),
+    P("critic_update", 2, "Update the critic on mean (R̂_t − V(s_t; φ))²"),
+    P("end_for_j", 1, "end for;  clear the rollout storage"),
+    P("end_ep", 0, "end while"),
+]
+
 
 def catalog():
     return {
@@ -241,6 +262,7 @@ def catalog():
         "MOBILE": (MOBILE, "K06", "모델 앙상블 간 Bellman 불일치를 벌점"),
         "RAMBO": (RAMBO, "K06", "적대적으로 학습한 모델로 보수적 rollout"),
         "MOOSE": (MOOSE, "J01", "VAE 재구성 오차로 OOD 판단"),
+        "GTrXL": (GTRXL, "F08", "게이트 Transformer-XL 기억으로 PPO (부분 관측)"),
         "BREMEN": (BREMEN, "W01", "모델 앙상블 + 행동 정책 근처 TRPO, 배포 효율"),
         "MAPLE": (MAPLE, "K06", "적응형 정책(문맥 인코더)으로 모델 불확실성 대응"),
     }

@@ -41,7 +41,7 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "DDPG + PER": "F13", "DDPG + n-step": "F14", "DDPG + PER + n-step": "F15", "DDPGfD": "H14", "TD3fD": "H15",
          "BCQ": "J01", "Discrete BCQ": "J02", "CQL": "J03", "CRR": "J04", "EDAC": "J05", "MCQ": "J06", "PLAS": "J07",
          "PRDC": "J08", "IQL (Implicit Q-Learning)": "J09", "Decision Transformer": "L06",
-         "COMBO": "K02", "MOBILE": "K04", "MOOSE": "K05", "MOPO": "K06", "RAMBO": "K07", "MAPLE": "K03", "BREMEN": "K01"}
+         "COMBO": "K02", "MOBILE": "K04", "MOOSE": "K05", "MOPO": "K06", "RAMBO": "K07", "MAPLE": "K03", "BREMEN": "K01", "GTrXL": "L07"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
 
 
@@ -141,6 +141,8 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("RAMBO", "RAMBO", dict(OFF, method="rambo"), ["mcc", "hc"]),
     ("MAPLE", "MAPLE", dict(OFF, method="maple"), ["mcc", "hc"]),
     ("BREMEN", "BREMEN", dict(OFF, method="bremen"), ["mcc", "hc"]),
+    # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
+    ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
 
 CFG = {
@@ -168,6 +170,10 @@ CFG = {
     ("rdqn", "mcpo"): dict(total_steps=500_000, warmup=5000, hidden=64, lr=5e-4, gamma=0.99, batch_size=32, seq_len=16,
                            buffer_size=200_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=100_000,
                            train_freq=4, eval_interval=10_000, eval_episodes=5),
+    ("gtrxl", "mcpo"): dict(total_steps=500_000, lr=3e-4, gamma=0.99, gae_lambda=0.95, clip=0.2, epochs=10, minibatch=64,
+                            rollout_len=1024, ent_coef=0.01, d_model=64, n_layer=2, n_head=2, mem_len=16),
+    ("gtrxl", "cppo"): dict(total_steps=200_000, lr=3e-4, gamma=0.99, gae_lambda=0.95, clip=0.2, epochs=10, minibatch=64,
+                            rollout_len=1024, ent_coef=0.01, d_model=64, n_layer=2, n_head=2, mem_len=16),
     ("rdqn", "cppo"): dict(total_steps=200_000, warmup=5000, hidden=64, lr=5e-4, gamma=0.99, batch_size=32, seq_len=16,
                            buffer_size=200_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=50_000,
                            train_freq=4, eval_interval=10_000, eval_episodes=5),
@@ -1808,6 +1814,8 @@ def make_cfg(family, game, feat):
             c["vae_steps"] = 50_000
         if feat["method"] == "dt":
             c["target_return"] = DT_TARGET[game]
+    elif family == "gtrxl":
+        pass
     elif family == "qdist":
         c.update({"qr": dict(n_quant=51), "iqn": dict(n_quant=8, n_target=8, k_select=32),
                   "fqf": dict(n_quant=32, lr_fraction=2.5e-5, entropy_weight=1e-3)}[feat["mode"]])
@@ -1863,6 +1871,8 @@ def build(num, title, stem, feat, game, cat):
         body += BUFFERS + VALUE_NETS + DEMO + B3.SQIL
     elif family == "offline":
         body += B9.OFFLINE
+    elif family == "gtrxl":
+        body += B9.GTRXL
     elif family == "dyn":
         body += BW.DYN
     elif family == "mpc":
