@@ -14,6 +14,7 @@ Generator, test and release tools, and the model list for the working-group repo
 | `tools/make_queue.py`, `tools/rl_queue.py` | Seed queues and unattended execution |
 | `tools/collect_results.py` | `runs/` → `results/summary.csv` (seeds 10-14) or `runs/_tuning_s<seeds>.csv` |
 | `tools/make_repo_readme.py`, `tools/model_text_en.py` | English README of every repository from the Excel model list, code headers and results |
+| `tools/repo_names.py` | Local `origin` of every repository vs. its actual GitHub name (reports renames, changes nothing) |
 | `tools/release_check.py` | Pre-release check (pseudocode order, smoke run, README, .gitignore, LICENSE, large files, results) |
 | `scripts/wg_*.bat` | Windows batch files: install, test, smoke, publish, week-long run |
 | `docs/RL_Model_List.xlsx` | Model list (source of the README model tables) |

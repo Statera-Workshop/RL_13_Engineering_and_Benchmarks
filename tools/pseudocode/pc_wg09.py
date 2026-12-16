@@ -223,6 +223,27 @@ BREMEN = [
     EVAL, END_G, FINAL,
 ]
 
+# ---------------------------------------------------------------------- K08 LQR-FLM (Levine & Abbeel 2014, 오프라인판)
+# 원래 LQR-FLM은 반복마다 현재 제어기로 표본을 새로 모으고 직전 제어기에 KL 제약을 건다.
+# 오프라인에서는 새 표본이 없으므로 지역 모델은 D에서만 맞추고, KL 제약은 D의 행동 제어기 p_β에 둔다 (◀).
+LQRFLM = [
+    DATA,
+    P("input", 0, "Input  : time-varying linear-Gaussian controller p(u_t | x_t) = N(K_t x_t + k_t, Σ_t), t < T;",
+      "local linear dynamics p(x_{t+1} | x_t, u_t) = N(F_t [x_t; u_t] + f_t, Σ^d_t)"),
+    P("params", 0, "Parameters : horizon T, KL bound ε per step, prior strength n_0, locality width w, known quadratic cost l(x, u)   (I = budget / T)"),
+    R("prior", 0, "Fit a global Gaussian over (x, u, x') on all of D (the prior of every local model)"),
+    R("behavior", 0, "Fit the behavior controller p_β(u | x) by linear-Gaussian regression of a on s over D;  p ← p_β"),
+    P("g_loop", 0, "for i = 1, I do"),
+    P("forward", 1, "Propagate the trajectory distribution p(x_t, u_t) of the controller through the local models (Gaussian forward pass)"),
+    R("fit", 1, "Refit F_t, f_t, Σ^d_t: weight each (s, a, s') of D by its density under p(x_t, u_t) (covariance widened by w),",
+      "blend the weighted Gaussian with the prior (n_0 pseudo-counts) and condition x' on (x, u)"),
+    R("dual", 1, "Find η by bisection on log η so that Σ_t E_x[KL(p(u_t | x_t) ‖ p_β(u_t | x_t))] ≈ ε T   (anchored to the data's controller)"),
+    P("lqr", 2, "LQR backward pass on l(x, u) / η − log p_β(u | x):  K_t = −Q_uu⁻¹ Q_ux,  k_t = −Q_uu⁻¹ q_u,  Σ_t = Q_uu⁻¹"),
+    P("if_eval", 1, "every K iterations: run the mean controller u_t = K_t x_t + k_t in the environment (evaluation only, not stored)"),
+    END_G,
+    P("final", 0, "Run the final mean controller for the evaluation episodes (step t ≥ T uses the gains of step T − 1); the judgment uses their mean return"),
+]
+
 # ====================================================================== L07 GTrXL (기준 PPO, WG-RL-10)
 GTRXL = [
     R("input", 0, "Input  : gated Transformer-XL over the last M observations m_t = (o_{t−M+1}, …, o_t);  heads π(a | m_t; θ), V(m_t; θ)",
@@ -265,4 +286,5 @@ def catalog():
         "GTrXL": (GTRXL, "F08", "게이트 Transformer-XL 기억으로 PPO (부분 관측)"),
         "BREMEN": (BREMEN, "W01", "모델 앙상블 + 행동 정책 근처 TRPO, 배포 효율"),
         "MAPLE": (MAPLE, "K06", "적응형 정책(문맥 인코더)으로 모델 불확실성 대응"),
+        "LQR-FLM": (LQRFLM, "-", "국소 선형 모델 적합 + LQR (Guided Policy Search 계열)"),
     }

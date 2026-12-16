@@ -41,7 +41,8 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "DDPG + PER": "F13", "DDPG + n-step": "F14", "DDPG + PER + n-step": "F15", "DDPGfD": "H14", "TD3fD": "H15",
          "BCQ": "J01", "Discrete BCQ": "J02", "CQL": "J03", "CRR": "J04", "EDAC": "J05", "MCQ": "J06", "PLAS": "J07",
          "PRDC": "J08", "IQL (Implicit Q-Learning)": "J09", "Decision Transformer": "L06",
-         "COMBO": "K02", "MOBILE": "K04", "MOOSE": "K05", "MOPO": "K06", "RAMBO": "K07", "MAPLE": "K03", "BREMEN": "K01", "GTrXL": "L07"}
+         "COMBO": "K02", "MOBILE": "K04", "MOOSE": "K05", "MOPO": "K06", "RAMBO": "K07", "MAPLE": "K03", "BREMEN": "K01", "GTrXL": "L07",
+         "LQR-FLM": "K08"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
 
 
@@ -141,6 +142,7 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("RAMBO", "RAMBO", dict(OFF, method="rambo"), ["mcc", "hc"]),
     ("MAPLE", "MAPLE", dict(OFF, method="maple"), ["mcc", "hc"]),
     ("BREMEN", "BREMEN", dict(OFF, method="bremen"), ["mcc", "hc"]),
+    ("LQR-FLM", "LQR_FLM", dict(OFF, method="lqrflm"), ["mcc", "ip"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -219,6 +221,8 @@ CFG.update({   # 오프라인: total_steps = gradient step 수, data_episodes = 
                             eval_episodes=3, eval_runs=10, bc_steps=20_000),
     ("offline", "mc"): dict(total_steps=50_000, **OFF_BASE, data_episodes=90, noise_eps=0.3, eval_interval=5000,
                             eval_episodes=5, eval_runs=100, bc_steps=10_000),
+    ("offline", "ip"): dict(total_steps=40_000, **OFF_BASE, data_episodes=90, noise_sigma=1.0, eval_interval=5,
+                            eval_episodes=3, eval_runs=20, bc_steps=10_000),
     ("offline", "fl"): dict(total_steps=20_000, **dict(OFF_BASE, hidden=64), data_episodes=300, noise_eps=0.3,
                             eval_interval=2000, eval_episodes=10, eval_runs=100, bc_steps=5000),
 })
@@ -235,6 +239,9 @@ OFF_EXTRA = {
     "dt": dict(total_steps=30_000, batch_size=64, lr=1e-4, context=20, d_model=128, n_layer=3, n_head=1, return_scale=100.0),
 }
 DT_TARGET = {"mc": -100.0, "mcc": 95.0}
+LQR_EXTRA = dict(kl_step=0.1, prior_n0=10.0, local_width=0.1, eval_interval=5)   # K08: 예산 = 반복 수 I × 지평 T
+LQR_GAME = {"mcc": dict(horizon=300, total_steps=30_000),       # 규칙 정책은 약 100 step에 목표 도착
+            "ip": dict(horizon=1000, total_steps=40_000)}       # episode 전체 (1000 step)
 MB_BASE = dict(lr_actor=3e-4, lr_critic=3e-4, lr_model=1e-3, model_n=7, model_hidden=200, real_ratio=0.5,
                rollout_freq=1000, model_retain=5)
 MB_GAME = {"mcc": dict(model_steps=10_000, rollout_batch=2000, horizon=10, real_ratio=0.8),   # MCC: 드문 목표 보상은 실제 데이터에 있다
@@ -1801,7 +1808,9 @@ def make_cfg(family, game, feat):
         if feat["mode"] == "r2d3":
             c.update(demo_episodes=20, demo_ratio=0.25)
     elif family == "offline":
-        if feat["method"] in MB_EXTRA:
+        if feat["method"] == "lqrflm":
+            c.update({**LQR_EXTRA, **LQR_GAME[game]})
+        elif feat["method"] in MB_EXTRA:
             c.update({**MB_BASE, **MB_GAME[game], **MB_EXTRA[feat["method"]]})
             if feat["method"] == "bremen":
                 c.update(BREMEN_GAME[game])
@@ -1886,7 +1895,8 @@ def build(num, title, stem, feat, game, cat):
         head = head.replace("시드는 첫 reset에만 준다. 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.",
                             "학습은 고정 데이터셋 D만 쓰고 환경은 평가에만 쓴다. 판정 = 최종 평가 episode의 평균 반환\n"
                             "           (100개 이상이면 reward_threshold 판정). summary.json에 BC 기준선과 정규화 점수를 함께 저장.")
-        head = head.replace("결과: runs/", "예산 --steps = gradient step 수, 결과: runs/")
+        head = head.replace("결과: runs/", "예산 --steps = " + ("반복 수 × 지평 T" if feat["method"] == "lqrflm" else "gradient step 수")
+                            + ", 결과: runs/")
     code = re.sub(r"\n{4,}", "\n\n\n", head + code) + "\n"
     return game_name, fname, code, mid
 

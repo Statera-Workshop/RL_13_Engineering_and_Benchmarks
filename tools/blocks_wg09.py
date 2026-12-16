@@ -18,6 +18,11 @@ GAIT_PERIOD = 12
 GAIT_PHASE = np.array([4.96, 0.14, 3.87, 1.57, 5.69, 3.08], dtype=np.float32)
 GAIT_AMP = np.array([0.84, 0.88, 1.00, 0.99, 0.94, 0.85], dtype=np.float32)
 #@endif
+#@if game == "ip"
+# 규칙 정책 = 손으로 맞춘 선형 안정화 u = clip(K_rule s, ±3): 잡음 없으면 1000, 잡음 σ = 1이면 약 200~300.
+RULE_GAIN = np.array([0.5, 8.0, 0.5, 1.0])
+ACT_HIGH = 3.0
+#@endif
 #@if game == "fl"
 
 
@@ -50,6 +55,9 @@ def rule_action(env, s, t):
     if not hasattr(rule_action, "pi"):
         rule_action.pi = optimal_policy_fl(env)
     return int(rule_action.pi[int(s)])
+#@elif game == "ip"
+    """InvertedPendulum: 선형 안정화 (카트 위치·막대 각도·속도)."""
+    return np.array([np.clip(RULE_GAIN @ np.asarray(s, dtype=np.float64), -ACT_HIGH, ACT_HIGH)], dtype=np.float32)
 #@else
     """HalfCheetah: 사인파 보행."""
     return np.clip(GAIT_AMP * np.sin(2 * np.pi * t / GAIT_PERIOD + GAIT_PHASE), -1, 1).astype(np.float32)
@@ -65,7 +73,11 @@ def behavior_action(kind, env, s, t, rng, cfg):
         return a
     if DISCRETE:
         return env.action_space.sample() if rng.random() < cfg["noise_eps"] else a
+#@if game == "ip"
+    return np.clip(a + cfg["noise_sigma"] * rng.standard_normal(a.shape), -ACT_HIGH, ACT_HIGH).astype(np.float32)
+#@else
     return np.clip(a + cfg["noise_sigma"] * rng.standard_normal(a.shape), -1, 1).astype(np.float32)
+#@endif
 
 
 def collect_dataset(n_episodes, seed, cfg):
@@ -419,6 +431,10 @@ def train(seed, total_steps, out_dir, device, name):
     if quick:
         cfg.update(model_steps=200, rollout_batch=20, horizon=20, bc_init_steps=200, eval_interval=3)
 #@endif
+#@if method == "lqrflm"
+    if quick:
+        cfg.update(horizon=100, eval_interval=10)
+#@endif
 #@if method in ("mopo", "combo", "mobile", "rambo", "moose", "maple")
     if quick:
         cfg.update(model_steps=200, rollout_batch=200, rollout_freq=500, adv_freq=500, adv_steps=5)
@@ -622,6 +638,111 @@ def train(seed, total_steps, out_dir, device, name):
     @torch.no_grad()
     def policy(s):
         return actor(to_t([s], device))[2][0].cpu().numpy()
+#@elif method == "lqrflm"
+    # [PC:input] time-varying linear-Gaussian controller, local linear dynamics
+    HZ, n, m = cfg["horizon"], enc.out_dim, act_dim
+    lo, hi = env.action_space.low.astype(np.float64), env.action_space.high.astype(np.float64)
+    X, U, X2 = (data[k].astype(np.float64).reshape(N, -1) for k in ("obs", "act", "next_obs"))
+    Zd = np.hstack([X, U])                                   # (x, u) of every transition
+    ZX = np.hstack([Zd, X2])                                 # (x, u, x')
+    X0 = np.asarray([data["obs"][e[0]] for e in eps], dtype=np.float64)    # episode start states
+    zs = Zd.std(0) + 1e-6
+    # [PC:params] parameters (known quadratic cost made from the reward)
+#@if game == "ip"
+    XG, QD, RU = np.zeros(4), np.array([0.1, 10.0, 0.01, 0.1]), 0.01    # 막대 수직·카트 가운데, 작은 힘
+#@else
+    XG, QD, RU = np.array([0.45, 0.0]), np.array([1.0, 0.0]), 0.1          # 목표 위치까지 거리, 보상의 −0.1 u²
+#@endif
+    Cl = np.zeros((n + m, n + m))
+    Cl[:n, :n], Cl[n:, n:] = np.diag(QD), RU * np.eye(m)
+    cl = np.concatenate([-np.diag(QD) @ XG, np.zeros(m)])   # l = ½ (x − x_g)ᵀ Q (x − x_g) + ½ R u² (상수 제외)
+
+    def cond(mu, S):
+        """(x, u, x')의 Gaussian에서 x' | (x, u) = N(F z + f, Σ)."""
+        d = n + m
+        Fm = np.linalg.solve(S[:d, :d] + 1e-8 * np.eye(d), S[d:, :d].T).T
+        Sg = S[d:, d:] - Fm @ S[:d, :d] @ Fm.T
+        return Fm, mu[d:] - Fm @ mu[:d], 0.5 * (Sg + Sg.T) + 1e-8 * np.eye(n)
+
+    def fit_local(mz, Cz):
+        """t마다 D의 표본을 궤적 분포 p(x_t, u_t)의 밀도로 가중하고, 전역 prior와 섞어 조건부를 구한다."""
+        Fs, fs, Ss, ne_min = [], [], [], np.inf
+        for t in range(HZ):
+            Ci = np.linalg.inv(Cz[t] + np.diag((cfg["local_width"] * zs) ** 2))
+            dz = Zd - mz[t]
+            lw = -0.5 * np.einsum("ij,jk,ik->i", dz, Ci, dz)
+            w = np.exp(lw - lw.max())
+            w /= w.sum()
+            ne = 1.0 / float((w ** 2).sum())                  # 유효 표본 수
+            mu_e = w @ ZX
+            dd = ZX - mu_e
+            S_e = (dd * w[:, None]).T @ dd
+            n0 = cfg["prior_n0"]
+            mu = (ne * mu_e + n0 * mu0) / (ne + n0)
+            S = (ne * S_e + n0 * S0 + ne * n0 / (ne + n0) * np.outer(mu_e - mu0, mu_e - mu0)) / (ne + n0)
+            Fm, fv, Sg = cond(mu, S)
+            Fs.append(Fm)
+            fs.append(fv)
+            Ss.append(Sg)
+            ne_min = min(ne_min, ne)
+        return (np.array(Fs), np.array(fs), np.array(Ss)), ne_min
+
+    def forward(ctl, dyn):
+        """제어기 + 지역 모델 → p(x_t, u_t)의 평균·공분산 (t < T)."""
+        Kc, kc, Sc = ctl
+        Fm, fv, Sd = dyn
+        mx, Sx = X0.mean(0), np.atleast_2d(np.cov(X0.T)) + 1e-6 * np.eye(n)
+        mz, Cz = np.zeros((HZ, n + m)), np.zeros((HZ, n + m, n + m))
+        for t in range(HZ):
+            Sxu = Sx @ Kc[t].T
+            mz[t] = np.concatenate([mx, Kc[t] @ mx + kc[t]])
+            Cz[t] = np.block([[Sx, Sxu], [Sxu.T, Kc[t] @ Sx @ Kc[t].T + Sc[t]]])
+            mx = Fm[t] @ mz[t] + fv[t]
+            Sx = Fm[t] @ Cz[t] @ Fm[t].T + Sd[t]
+            Sx = 0.5 * (Sx + Sx.T)
+        return mz, Cz
+
+    def backward(eta, dyn):
+        """비용 l / η − log p_β(u | x)의 최대 엔트로피 LQR. 반환: (K_t, k_t, Σ_t)."""
+        Kb, kb, Sb = beh
+        Fm, fv, _ = dyn
+        Kc, kc, Sc = np.zeros((HZ, m, n)), np.zeros((HZ, m)), np.zeros((HZ, m, m))
+        Vxx, vx = np.zeros((n, n)), np.zeros(n)
+        for t in reversed(range(HZ)):
+            Pi = np.linalg.inv(Sb[t])
+            C = Cl / eta + np.block([[Kb[t].T @ Pi @ Kb[t], -Kb[t].T @ Pi], [-Pi @ Kb[t], Pi]])
+            c = cl / eta + np.concatenate([Kb[t].T @ Pi @ kb[t], -Pi @ kb[t]])
+            Qzz = C + Fm[t].T @ Vxx @ Fm[t]
+            qz = c + Fm[t].T @ (Vxx @ fv[t] + vx)
+            Quu = 0.5 * (Qzz[n:, n:] + Qzz[n:, n:].T)
+            Qi = np.linalg.inv(Quu)
+            Kc[t], kc[t], Sc[t] = -Qi @ Qzz[n:, :n], -Qi @ qz[n:], Qi
+            Vxx = Qzz[:n, :n] + Qzz[n:, :n].T @ Kc[t]
+            Vxx = 0.5 * (Vxx + Vxx.T)
+            vx = qz[:n] + Qzz[n:, :n].T @ kc[t]
+        return Kc, kc, Sc
+
+    def kl_to_beh(ctl, mz, Cz):
+        """Σ_t E_x[KL(p(u | x) ‖ p_β(u | x))], x ~ p(x_t)."""
+        Kc, kc, Sc = ctl
+        Kb, kb, Sb = beh
+        tot = 0.0
+        for t in range(HZ):
+            Pi, mx = np.linalg.inv(Sb[t]), mz[t][:n]
+            dK, dk = Kc[t] - Kb[t], (Kc[t] - Kb[t]) @ mx + kc[t] - kb[t]
+            tot += 0.5 * (np.trace(Pi @ Sc[t]) + dk @ Pi @ dk + np.trace(dK.T @ Pi @ dK @ Cz[t][:n, :n]) - m
+                          + np.linalg.slogdet(Sb[t])[1] - np.linalg.slogdet(Sc[t])[1])
+        return tot
+
+    def make_lqr_policy():
+        """평균 제어기 u_t = K_t x_t + k_t (t ≥ T는 마지막 이득)."""
+        step = [0]
+
+        def pol(s):
+            j = min(step[0], HZ - 1)
+            step[0] += 1
+            return np.clip(ctrl[0][j] @ np.asarray(s, dtype=np.float64) + ctrl[1][j], lo, hi).astype(np.float32)
+        return pol
 #@elif method == "plas"
     # [PC:input] VAE, latent policy, twin critics
     vae = VAE(enc, act_dim, H, 2 * act_dim).to(device)
@@ -758,6 +879,9 @@ def train(seed, total_steps, out_dir, device, name):
 #@elif method == "maple"
     method_is_dt = True                           # 정책이 (s, 직전 보상)을 받는다
     make_policy = make_ctx_policy
+#@elif method == "lqrflm"
+    method_is_dt = False
+    make_policy = make_lqr_policy                 # 제어기는 시간 t에 따라 다르다
 #@else
     method_is_dt = False
     make_policy = lambda: policy
@@ -772,6 +896,22 @@ def train(seed, total_steps, out_dir, device, name):
         loss_v.backward()
         opt_v.step()
     print(f"[vae] pre-trained {cfg['vae_steps']} steps loss={loss_v.detach().item():.4f}", flush=True)
+#@endif
+#@if method == "lqrflm"
+
+    # [PC:prior] global Gaussian prior over (x, u, x')
+    mu0, S0 = ZX.mean(0), np.cov(ZX.T) + 1e-6 * np.eye(ZX.shape[1])
+    # [PC:behavior] behavior controller fitted to D
+    A1 = np.hstack([X, np.ones((N, 1))])
+    Wb = np.linalg.lstsq(A1, U, rcond=None)[0]
+    Sb0 = np.atleast_2d(np.cov((U - A1 @ Wb).T)) + 1e-4 * np.eye(m)
+    beh = (np.repeat(Wb[:n].T[None], HZ, 0), np.repeat(Wb[n][None], HZ, 0), np.repeat(Sb0[None], HZ, 0))
+    ctrl = [v.copy() for v in beh]
+    dyn = tuple(np.repeat(v[None], HZ, 0) for v in cond(mu0, S0))
+    eps_kl = cfg["kl_step"] * HZ
+    print(f"[behavior] K={np.round(Wb[:n].T.ravel(), 3).tolist()} k={np.round(Wb[n], 3).tolist()} "
+          f"return={run_episodes(make_policy, cfg['eval_episodes'], seed + 10_000):.2f}", flush=True)
+    total_steps = max(1, total_steps // HZ)               # 반복 수 I = 예산 / T
 #@endif
 #@if method == "bremen"
 
@@ -846,7 +986,7 @@ def train(seed, total_steps, out_dir, device, name):
         torch.nn.utils.clip_grad_norm_(model.parameters(), 0.25)
         opt.step()
         info = f"loss={loss.detach().item():.4f}"
-#@elif method not in ("mopo", "combo", "mobile", "rambo", "moose", "maple", "bremen")
+#@elif method not in ("mopo", "combo", "mobile", "rambo", "moose", "maple", "bremen", "lqrflm")
         # [PC:sample] minibatch from D
         s, a, r, s2, d = batch()
 #@endif
@@ -1181,6 +1321,27 @@ def train(seed, total_steps, out_dir, device, name):
                 loss_v.backward()
                 opt_v.step()
         info = f"imagined_return={Rw.sum(0).mean().item():.2f} kl={kl_to(Sf, mu_o, ls_o).item():.4f}"
+#@elif method == "lqrflm"
+        # [PC:forward] trajectory distribution under the current local models
+        mz, Cz = forward(ctrl, dyn)
+        # [PC:fit] local models refitted on D around it, blended with the prior
+        dyn, ne_min = fit_local(mz, Cz)
+        mz, Cz = forward(ctrl, dyn)
+        # [PC:dual] eta by bisection: KL to the behavior controller = eps T
+        lo_e, hi_e = -8.0, 15.0
+        for _ in range(30):
+            le = 0.5 * (lo_e + hi_e)
+            # [PC:lqr] LQR backward pass
+            new = backward(10.0 ** le, dyn)
+            kl = kl_to_beh(new, mz, Cz)
+            if kl > eps_kl:
+                lo_e = le
+            else:
+                hi_e = le
+            if abs(kl - eps_kl) < 0.1 * eps_kl:
+                break
+        ctrl[:] = new
+        info = f"log10_eta={le:.2f} kl={kl:.1f} (bound {eps_kl:.1f}) n_eff_min={ne_min:.1f}"
 #@elif method == "plas"
         # [PC:targets] targets through the VAE decoder
         with torch.no_grad():
@@ -1278,7 +1439,11 @@ def train(seed, total_steps, out_dir, device, name):
     for _ in range(cfg["bc_steps"]):
         s, a, _, _, _ = batch()
         out = bc(enc(s))
+#@if game == "ip"
+        loss_b = ((ACT_HIGH * torch.tanh(out) - a) ** 2).sum(-1).mean()
+#@else
         loss_b = F.cross_entropy(out, a) if DISCRETE else ((torch.tanh(out) - a) ** 2).sum(-1).mean()
+#@endif
         opt_b.zero_grad()
         loss_b.backward()
         opt_b.step()
@@ -1286,7 +1451,11 @@ def train(seed, total_steps, out_dir, device, name):
     @torch.no_grad()
     def bc_policy(s, r_prev=None):
         out = bc(enc(to_t([s], device)))[0]
+#@if game == "ip"
+        return (ACT_HIGH * torch.tanh(out)).cpu().numpy()
+#@else
         return int(out.argmax()) if DISCRETE else torch.tanh(out).cpu().numpy()
+#@endif
     bc_ret = run_episodes(lambda: bc_policy, cfg["eval_runs"], seed + 10_000)
     norm = lambda x: round(100.0 * (x - kind_ret[0]) / (kind_ret[1] - kind_ret[0]), 2) if kind_ret[1] != kind_ret[0] else None
     rec.extra = dict(data_transitions=N, random_return=round(kind_ret[0], 3), rule_return=round(kind_ret[1], 3),

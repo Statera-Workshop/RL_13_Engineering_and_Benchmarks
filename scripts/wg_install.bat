@@ -1,6 +1,6 @@
 @echo off
 rem ======================================================================
-rem  wg_install.bat [patch]      e.g.  wg_install.bat rl21
+rem  wg_install.bat [patch]      e.g.  wg_install.bat rl22
 rem  Extracts D:\Reinforcement_Learning\<patch>.zip into D:\Reinforcement_Learning
 rem  (creates or updates RL_WG\ and the wg_*.bat files), then runs the L0 checks.
 rem  Run from the Anaconda Prompt after: conda activate rl
@@ -9,7 +9,7 @@ rem ======================================================================
 setlocal
 set BASE=D:\Reinforcement_Learning
 set PATCH=%~1
-if "%PATCH%"=="" set PATCH=rl21
+if "%PATCH%"=="" set PATCH=rl22
 cd /d "%BASE%" || goto :nobase
 if not exist "%PATCH%.zip" goto :nozip
 
