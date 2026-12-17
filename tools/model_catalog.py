@@ -175,7 +175,7 @@ m("W07", T, "PlaNet (RSSM + CEM)", "W06", "잠재 CEM 계획", {CP: "legacy", HC
 m("W08", T, "Dreamer V1", "W07", "상상 actor-critic, λ-return, pathwise actor", {CP: "legacy", HC: "legacy", BO: "legacy"}, st="legacy", legacy="d_05 ×2, m_10")
 m("W09", T, "Dreamer V2", "W08", "categorical 잠재, KL balancing, ρ 혼합 actor", {CP: "legacy", HC: "legacy", BO: "legacy"}, st="legacy",
   legacy="d_06 ×3, m_11 ×3", note="정본 선택 필요 (Breakout 2판, HalfCheetah 3판)")
-m("W10", T, "Dreamer V3", "W09", "symlog, two-hot, unimix, percentile 정규화, REINFORCE actor", {CP: "legacy", HC: "legacy", BO: "legacy"}, st="legacy",
+m("W10", T, "Dreamer V3", "W09", "symlog, unimix, free bits, percentile 정규화, REINFORCE actor (two-hot 없음, legacy와 같음)", {CP: "legacy", HC: "legacy", BO: "legacy"}, st="legacy",
   legacy="d_07 ×2, m_12", note="d_07_dreamer_v2_cartpole.py = V3 (이름 오류)")
 
 T = "R 표현 학습 (JEPA)"

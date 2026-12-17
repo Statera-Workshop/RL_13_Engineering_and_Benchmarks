@@ -134,6 +134,14 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
           *(["- Offline RL files: each run first collects a fixed dataset (random, rule and noisy-rule episodes, one third each) and then "
              "learns from it only; the environment is used for evaluation only, `--steps` counts gradient steps, and the judgment uses the "
              "final evaluation episodes. A behavior-cloning baseline on the same dataset is stored with every run."] if repo_id == "WG-RL-09" else []),
+          *(["- The files are converted from the working group's earlier single-script versions (Dreamer V1–V3, RSSM, PlaNet, JEPA); "
+             "hyperparameters follow those scripts. Only `terminated` is used as the end of an episode in the targets.",
+             "- World models and Dreamer: `--steps` counts environment steps including the random prefill. "
+             "Breakout uses the ALE preprocessing of the original scripts (frame skip 4, 84 × 84 RGB, no episode end on life loss, "
+             "FIRE after reset) and episodes capped at 200 agent steps; Breakout has no reward threshold, so only the learning curve is judged.",
+             "- Representation learning (W04, R01–R07) uses no reward: `--steps` counts gradient steps on random-action frames, the last 10% "
+             "are held out, and the learning check requires the held-out loss to halve, the autoencoders to beat the mean-image baseline "
+             "and the JEPA target latents not to collapse (`latent_std` >= 0.05)."] if repo_id == "WG-RL-06" else []),
           "",
           "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
     for m in models:

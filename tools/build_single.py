@@ -21,6 +21,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 from pc_plain import catalog, render   # noqa: E402
 from pc_wg02 import catalog as wg02_catalog   # noqa: E402
 import blocks_wg02 as BW                # noqa: E402
+import blocks_wg06 as B6                # noqa: E402
+from pc_wg06 import catalog as wg06_catalog   # noqa: E402
 import blocks_wg345 as B3               # noqa: E402
 import blocks_wg10 as B10               # noqa: E402
 import blocks_wg09 as B9                # noqa: E402
@@ -42,7 +44,10 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "BCQ": "J01", "Discrete BCQ": "J02", "CQL": "J03", "CRR": "J04", "EDAC": "J05", "MCQ": "J06", "PLAS": "J07",
          "PRDC": "J08", "IQL (Implicit Q-Learning)": "J09", "Decision Transformer": "L06",
          "COMBO": "K02", "MOBILE": "K04", "MOOSE": "K05", "MOPO": "K06", "RAMBO": "K07", "MAPLE": "K03", "BREMEN": "K01", "GTrXL": "L07",
-         "LQR-FLM": "K08"}
+         "LQR-FLM": "K08",
+         "Latent Representation (AE)": "W04", "Latent World Model": "W05", "Gaussian RSSM": "W06", "PlaNet (RSSM + CEM)": "W07",
+         "Dreamer V1": "W08", "Dreamer V2": "W09", "Dreamer V3": "W10", "AutoEncoder": "R01", "Masked AutoEncoder": "R02",
+         "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
 
 
@@ -61,6 +66,7 @@ GAMES = {
     "cppo": ("CartPoleNoVelocity", "CartPole-v1", {}),
     "mc": ("MountainCar", "MountainCar-v0", {}),
     "mcc": ("MountainCarContinuous", "MountainCarContinuous-v0", {}),
+    "bo": ("Breakout", "ALE/Breakout-v5", {}),
 }
 
 V = dict(family="value", replay=True, target=True, double=False, per=False, dueling=False,
@@ -69,6 +75,7 @@ O = dict(family="onpolicy", per=False, nstep=False, dfd=False, bc=False, intrins
 A = dict(family="ac", algo="ddpg", per=False, nstep=False, bc=False, dfd=False, bcstyle="qfilter")
 RB = dict(double=True, per=True, dueling=True, noisy=True, c51=True, nstep=True, clip=True)
 OFF = dict(family="offline", per=False, nstep=False, dfd=False, bc=False)
+W6 = dict(per=False, nstep=False, dfd=False, bc=False)
 ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("Q-Network", "Q_Network", dict(V, replay=False, target=False), ["fl", "mc", "cp"]),
     ("Deep SARSA (Q-Network SARSA)", "Deep_SARSA", dict(V, replay=False, target=False, sarsa=True), ["fl", "mc", "cp"]),
@@ -143,6 +150,21 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("MAPLE", "MAPLE", dict(OFF, method="maple"), ["mcc", "hc"]),
     ("BREMEN", "BREMEN", dict(OFF, method="bremen"), ["mcc", "hc"]),
     ("LQR-FLM", "LQR_FLM", dict(OFF, method="lqrflm"), ["mcc", "ip"]),
+    # WG-RL-06 (legacy 변환, rl23)
+    ("Latent Representation (AE)", "Latent_Representation_AE", dict(W6, family="repr", method="ae"), ["hc", "bo"]),
+    ("Latent World Model", "Latent_World_Model", dict(W6, family="wmplan", model="latent", planner="shoot"), ["cp", "hc"]),
+    ("Gaussian RSSM", "Gaussian_RSSM", dict(W6, family="wmplan", model="rssm", planner="shoot"), ["cp", "hc"]),
+    ("PlaNet (RSSM + CEM)", "PlaNet", dict(W6, family="wmplan", model="rssm", planner="cem"), ["cp", "hc"]),
+    ("Dreamer V1", "Dreamer_V1", dict(W6, family="dreamer", version=1), ["cp", "hc", "bo"]),
+    ("Dreamer V2", "Dreamer_V2", dict(W6, family="dreamer", version=2), ["cp", "hc", "bo"]),
+    ("Dreamer V3", "Dreamer_V3", dict(W6, family="dreamer", version=3), ["cp", "hc", "bo"]),
+    ("AutoEncoder", "AutoEncoder", dict(W6, family="repr", method="ae"), ["bo"]),
+    ("Masked AutoEncoder", "Masked_AutoEncoder", dict(W6, family="repr", method="mae"), ["bo"]),
+    ("I-JEPA", "I_JEPA", dict(W6, family="repr", method="ijepa"), ["bo"]),
+    ("Temporal JEPA", "Temporal_JEPA", dict(W6, family="repr", method="tjepa"), ["bo"]),
+    ("Action-conditioned JEPA", "Action_conditioned_JEPA", dict(W6, family="repr", method="ajepa"), ["bo"]),
+    ("Multi-horizon JEPA", "Multi_horizon_JEPA", dict(W6, family="repr", method="mhjepa"), ["bo"]),
+    ("V-JEPA", "V_JEPA", dict(W6, family="repr", method="vjepa"), ["bo"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -239,6 +261,30 @@ OFF_EXTRA = {
     "dt": dict(total_steps=30_000, batch_size=64, lr=1e-4, context=20, d_model=128, n_layer=3, n_head=1, return_scale=100.0),
 }
 DT_TARGET = {"mc": -100.0, "mcc": 95.0}
+WM_BASE = dict(hidden=128, latent_dim=32, gru_dim=128, stoch_dim=32, embed_dim=128, min_std=0.1, free_nats=3.0, lr=3e-4,
+               gamma=0.99, cem_iters=4, elite=64, seq_len=32, buffer_size=50_000)
+CFG.update({
+    ("wmplan", "cp"): dict(total_steps=30_000, prefill=3000, pretrain=300, buffer_episodes=500, **WM_BASE),
+    ("wmplan", "hc"): dict(total_steps=100_000, prefill=5000, pretrain=300, buffer_episodes=200, **WM_BASE),
+    ("dreamer", "cp"): dict(total_steps=100_000, prefill=1000, warmup=300, batch_size=16, seq_len=32, horizon=15, buffer_episodes=500),
+    ("dreamer", "hc"): dict(total_steps=200_000, prefill=2000, warmup=100, batch_size=16, seq_len=25, horizon=15, buffer_episodes=200),
+    ("dreamer", "bo"): dict(total_steps=100_000, prefill=1500, warmup=100, batch_size=8, seq_len=16, horizon=10, buffer_episodes=100,
+                            max_episode_steps=200),
+    ("repr", "hc"): dict(total_steps=24_000, frames=30_000, batch_size=256, lr=1e-3, latent=8),
+    ("repr", "bo"): dict(total_steps=24_000, frames=8000, batch_size=64, lr=3e-4, latent=128, ema=0.996, max_episode_steps=100_000),
+})
+WM_PLAN = {"latent": dict(horizon=12, candidates=256, batch_size=128, train_per_episode=50),
+           "shoot": dict(horizon=15, candidates=256, batch_size=16, train_per_episode=20),
+           "cem": dict(horizon=15, candidates=512, batch_size=16, train_per_episode=20)}
+DREAMER_COMMON = dict(gru_dim=128, embed_dim=128, hidden=128, gamma=0.99, lambda_=0.95, lr_world=3e-4, lr_actor=1e-4, lr_critic=1e-4,
+                      entropy_coef=1e-3, critic_tau=0.02, train_every=5, eval_episodes=10)
+DREAMER_V = {1: dict(stoch_dim=32, min_std=0.1, free_nats=3.0, kl_coef=1.0),
+             2: dict(stoch_dim=8, stoch_classes=8, free_nats=1.0, kl_balance=0.8, kl_coef=1.0),
+             3: dict(stoch_dim=8, stoch_classes=8, unimix=0.01, free_bits=1.0, kl_coef=0.5, return_decay=0.99)}
+DREAMER_RHO = {"cp": 0.5, "hc": 0.0, "bo": 0.5}          # V2 혼합 가중치 ρ (legacy 기본값)
+REPR_DATA = {"ae": dict(frames=8000), "mae": dict(frames=8000), "ijepa": dict(frames=8000),
+             "tjepa": dict(frames=10_000, history=4, span=5), "ajepa": dict(frames=12_000, span=2),
+             "mhjepa": dict(frames=15_000, horizon=8, span=9), "vjepa": dict(frames=16_000, clip=8, span=8)}
 LQR_EXTRA = dict(kl_step=0.1, prior_n0=10.0, local_width=0.1, eval_interval=5)   # K08: 예산 = 반복 수 I × 지평 T
 LQR_GAME = {"mcc": dict(horizon=300, total_steps=30_000),       # 규칙 정책은 약 100 step에 목표 도착
             "ip": dict(horizon=1000, total_steps=40_000)}       # episode 전체 (1000 step)
@@ -290,6 +336,9 @@ Pseudocode — {title}   (◀ = 기준 알고리즘 대비 바뀐 줄, 들여쓰
 
 IMPORTS = '''
 import argparse
+#@if family == "repr"
+import copy
+#@endif
 import csv
 import itertools
 import json
@@ -316,6 +365,15 @@ UTILS = '''
 # ======================================================================
 #@if pomdp
 {POMDP_ENV}
+#@elif game == "bo"
+def make_env():
+    """Breakout: legacy J_*/d_0*_breakout과 같은 전처리 (frame skip 4, 84x84 RGB, 목숨을 잃어도 계속)."""
+    import ale_py
+    gym.register_envs(ale_py)
+    env = gym.make(ENV_ID, frameskip=1, full_action_space=False)
+    env = gym.wrappers.AtariPreprocessing(env, noop_max=10, frame_skip=4, screen_size=84, terminal_on_life_loss=False,
+                                          grayscale_obs=False, scale_obs=False)
+    return gym.wrappers.TimeLimit(env, max_episode_steps=CFG["max_episode_steps"])
 #@else
 def make_env():
     return gym.make(ENV_ID, **ENV_KWARGS)
@@ -349,13 +407,16 @@ def is_success(terminated, reward):
 #@elif game in ("pend", "hc")
     """Pendulum·HalfCheetah: 종료 상태가 없어 성공 개념 없음 (판정은 반환 기준값으로만)."""
     return False
+#@elif game == "bo"
+    """Breakout: 성공 개념 없음 (반환만 본다)."""
+    return False
 #@else
     """MountainCar·Acrobot·Taxi: 목표 도달 = terminated."""
     return bool(terminated)
 #@endif
 
 
-#@if family not in ("dyn", "mpc")
+#@if family not in ("dyn", "mpc", "wmplan", "dreamer", "repr")
 class ObsEncoder(nn.Module):
 #@if game in ("fl", "fl8", "taxi")
     """이산 관측(칸 번호) → one-hot 벡터."""
@@ -387,7 +448,7 @@ class ObsEncoder(nn.Module):
 
 def to_t(x, device, dtype=torch.float32):
     return torch.as_tensor(np.asarray(x), dtype=dtype, device=device)
-#@if family == "dyn"
+#@if family in ("dyn", "repr")
 
 
 def finish(out_dir, summary):
@@ -1777,6 +1838,20 @@ def preprocess(text, feat, pc_text):
 
 def make_cfg(family, game, feat):
     c = dict(CFG[(family, game)])
+    if family == "wmplan":
+        c.update(WM_PLAN["latent" if feat["model"] == "latent" else feat["planner"]])
+    elif family == "dreamer":
+        v = feat["version"]
+        c.update({**DREAMER_COMMON, **DREAMER_V[v]})
+        c = {**dict(total_steps=c.pop("total_steps")), **c}           # total_steps를 맨 앞에 (학습 확인이 첫 값을 읽음)
+        if v == 2:
+            c["rho"] = DREAMER_RHO[game]
+            if game in ("hc", "bo"):
+                c.update(prefill=6000, batch_size=8, seq_len=16, horizon=10)   # legacy m_11 / d_06 V2 설정
+        if game == "hc" and v == 2:
+            c["horizon"] = 10
+    elif family == "repr" and game == "bo":
+        c.update(REPR_DATA[feat["method"]])
     if family == "value":
         for k in ("per", "nstep", "c51"):
             if feat.get(k):
@@ -1799,7 +1874,7 @@ def make_cfg(family, game, feat):
         if feat.get("adv", "none") != "none":
             c.update(demo_episodes=10, hidden_disc=64, lr_disc=3e-4, disc_steps=5, disc_batch=256,
                      info_constraint=0.5, beta_step=1e-3)
-    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil"):
+    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr"):
         if family == "bcil" and feat["method"] == "dagger":
             c["total_steps"] = 10
     elif family == "rdqn":
@@ -1886,6 +1961,12 @@ def build(num, title, stem, feat, game, cat):
         body += BW.DYN
     elif family == "mpc":
         body += BW.MPC
+    elif family == "wmplan":
+        body += B6.WMPLAN
+    elif family == "dreamer":
+        body += B6.DREAMER
+    elif family == "repr":
+        body += B6.REPR
     else:
         body += BUFFERS + AC_NETS + DEMO + ac_train(feat)
     body += MAIN.format(device="cpu" if family == "onpolicy" else "auto")
@@ -1897,12 +1978,22 @@ def build(num, title, stem, feat, game, cat):
                             "           (100개 이상이면 reward_threshold 판정). summary.json에 BC 기준선과 정규화 점수를 함께 저장.")
         head = head.replace("결과: runs/", "예산 --steps = " + ("반복 수 × 지평 T" if feat["method"] == "lqrflm" else "gradient step 수")
                             + ", 결과: runs/")
+    if family == "repr":
+        head = head.replace("규칙     : 학습 목표에는 terminated만 종료로 쓰고 시간 절단(truncated)은 bootstrap한다.\n"
+                            "           시드는 첫 reset에만 준다. 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.",
+                            "규칙     : 보상을 쓰지 않는 표현 학습. 무작위 행동으로 모은 자료의 마지막 10%를 시험 자료로 둔다.\n"
+                            "           판정(학습 확인) = 시험 손실이 학습 전의 절반 이하, AE는 평균 이미지 기준선보다 낮음, JEPA는 잠재 퍼짐 latent_std >= 0.05.")
+        head = head.replace("결과: runs/", "예산 --steps = gradient step 수, 결과: runs/")
+    if family in ("wmplan", "dreamer"):
+        head = head.replace("결과: runs/", "예산 --steps = 환경 step 수 (prefill 포함), 결과: runs/")
+    if game == "bo":
+        head = head.replace("규칙     :", "환경     : ALE Breakout, legacy와 같은 전처리 (frame skip 4, 84 × 84 RGB, 목숨을 잃어도 계속, reset 뒤 FIRE)\n규칙     :")
     code = re.sub(r"\n{4,}", "\n\n\n", head + code) + "\n"
     return game_name, fname, code, mid
 
 
 def main():
-    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog()}
+    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)

@@ -143,7 +143,7 @@ EN = {
  "W07": ("PlaNet (RSSM + CEM)", "CEM planning in latent space"),
  "W08": ("Dreamer V1", "actor-critic in imagination, λ-returns"),
  "W09": ("Dreamer V2", "categorical latents, KL balancing"),
- "W10": ("Dreamer V3", "symlog, two-hot, return normalization"),
+ "W10": ("Dreamer V3", "symlog, unimix, percentile return normalization, REINFORCE actor"),
  "R01": ("Autoencoder", "pixel reconstruction"),
  "R02": ("Masked Autoencoder", "masked image → original pixels"),
  "R03": ("I-JEPA", "predict EMA-target latents, no reconstruction"),

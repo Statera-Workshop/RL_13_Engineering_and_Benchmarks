@@ -3,7 +3,8 @@
    python tools/learning_check.py collect <작업 폴더(RL_WG)> --repo WG-RL-09
 
 - 실행 결과는 <저장소>/runs/_check/<NAME>/seed<s>/ (runs/는 git에서 빠짐, 정식 결과 수집과 섞이지 않음)
-- 판정: 오프라인(정규화 점수 있음) = normalized >= 50 (무작위와 규칙 정책의 중간 이상)
+- 판정: 표현 학습(initial_loss 있음) = 시험 손실이 학습 전의 절반 이하, AE는 평균 이미지 기준선보다 낮음, JEPA는 latent_std >= 0.05
+        오프라인(정규화 점수 있음) = normalized >= 50 (무작위와 규칙 정책의 중간 이상)
         그 밖 = 판정 기준 통과, 또는 최종 평균이 처음 10% episode 평균보다 뚜렷이 높음
           (향상 >= 0.1 x max(|처음|, |최종|, 1))
 - 결과: <저장소>/results/learning_check.csv (발행됨, README 'Learning check' 표의 원본)
@@ -75,7 +76,14 @@ def cmd_collect(a):
         final = d.get("final_mean")
         norm = d.get("normalized")
         init = first_returns(s.parent)
-        if norm is not None:
+        if d.get("initial_loss") is not None and d.get("final_loss") is not None:
+            # 표현 학습 (WG-RL-06 W04, R01~R07): 시험 손실이 학습 전의 절반 이하, JEPA는 잠재 붕괴가 없어야 함
+            init, final = d["initial_loss"], d["final_loss"]
+            spread, base = d.get("latent_std"), d.get("baseline_loss")
+            learned = final <= 0.5 * init and (spread is None or spread >= 0.05) and (base is None or final < base)
+            basis = (f"test loss {init:.4g} -> {final:.4g}" + ("" if base is None else f" (mean-image {base:.4g})")
+                     + ("" if spread is None else f", latent_std {spread}"))
+        elif norm is not None:
             learned = norm >= 50
             basis = f"normalized {norm}"
         elif d.get("solved"):
