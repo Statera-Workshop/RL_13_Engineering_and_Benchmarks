@@ -142,6 +142,12 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "- Representation learning (W04, R01–R07) uses no reward: `--steps` counts gradient steps on random-action frames, the last 10% "
              "are held out, and the learning check requires the held-out loss to halve, the autoencoders to beat the mean-image baseline "
              "and the JEPA target latents not to collapse (`latent_std` >= 0.05)."] if repo_id == "WG-RL-06" else []),
+          *(["- Environment: MPE2 `simple_spread_v4` (3 agents, 25 steps per episode, time limit only, `local_ratio` 0.5). "
+             "The return in `train.csv` is the team return (sum of all agents' rewards over the episode); `--steps` counts joint steps.",
+             "- There is no reward threshold, so the learning check compares the final average with the first 10% of the episodes.",
+             "- Discrete actions for the value-based and on-policy files (centralized critic on the global state for the on-policy ones), "
+             "continuous actions in [0, 1] for MADDPG, MATD3 and MASAC (centralized critics on all observations and actions). "
+             "MAACKTR uses K-FAC for the actor and Adam for the critic."] if repo_id == "WG-RL-07" else []),
           "",
           "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
     for m in models:

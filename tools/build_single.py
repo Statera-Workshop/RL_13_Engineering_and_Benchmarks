@@ -22,6 +22,8 @@ from pc_plain import catalog, render   # noqa: E402
 from pc_wg02 import catalog as wg02_catalog   # noqa: E402
 import blocks_wg02 as BW                # noqa: E402
 import blocks_wg06 as B6                # noqa: E402
+import blocks_wg07 as B7                # noqa: E402
+from pc_wg07 import catalog as wg07_catalog   # noqa: E402
 from pc_wg06 import catalog as wg06_catalog   # noqa: E402
 import blocks_wg345 as B3               # noqa: E402
 import blocks_wg10 as B10               # noqa: E402
@@ -47,6 +49,8 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "LQR-FLM": "K08",
          "Latent Representation (AE)": "W04", "Latent World Model": "W05", "Gaussian RSSM": "W06", "PlaNet (RSSM + CEM)": "W07",
          "Dreamer V1": "W08", "Dreamer V2": "W09", "Dreamer V3": "W10", "AutoEncoder": "R01", "Masked AutoEncoder": "R02",
+         "MA-A2C": "N01", "MA-DQN": "N02", "MA-DDPG": "N03", "MA-PPO": "N04", "MA-SAC": "N05", "MA-TRPO": "N06", "MA-TD3": "N07",
+         "MAACKTR": "N08", "Independent Q-Learning (MARL)": "N09", "VDN": "N10", "QMIX": "N11",
          "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
 
@@ -67,6 +71,7 @@ GAMES = {
     "mc": ("MountainCar", "MountainCar-v0", {}),
     "mcc": ("MountainCarContinuous", "MountainCarContinuous-v0", {}),
     "bo": ("Breakout", "ALE/Breakout-v5", {}),
+    "mpe": ("SimpleSpread", "simple_spread_v4", {"N": 3, "local_ratio": 0.5, "max_cycles": 25}),
 }
 
 V = dict(family="value", replay=True, target=True, double=False, per=False, dueling=False,
@@ -165,6 +170,18 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("Action-conditioned JEPA", "Action_conditioned_JEPA", dict(W6, family="repr", method="ajepa"), ["bo"]),
     ("Multi-horizon JEPA", "Multi_horizon_JEPA", dict(W6, family="repr", method="mhjepa"), ["bo"]),
     ("V-JEPA", "V_JEPA", dict(W6, family="repr", method="vjepa"), ["bo"]),
+    # WG-RL-07 (MPE2 simple_spread, rl24)
+    ("MA-A2C", "MA_A2C", dict(W6, family="marl", kind="onp", mode="a2c"), ["mpe"]),
+    ("MA-DQN", "MA_DQN", dict(W6, family="marl", kind="value", mode="madqn"), ["mpe"]),
+    ("MA-DDPG", "MADDPG", dict(W6, family="marl", kind="offc", mode="maddpg"), ["mpe"]),
+    ("MA-PPO", "MAPPO", dict(W6, family="marl", kind="onp", mode="ppo"), ["mpe"]),
+    ("MA-SAC", "MASAC", dict(W6, family="marl", kind="offc", mode="masac"), ["mpe"]),
+    ("MA-TRPO", "MA_TRPO", dict(W6, family="marl", kind="onp", mode="trpo"), ["mpe"]),
+    ("MA-TD3", "MATD3", dict(W6, family="marl", kind="offc", mode="matd3"), ["mpe"]),
+    ("MAACKTR", "MAACKTR", dict(W6, family="marl", kind="onp", mode="acktr"), ["mpe"]),
+    ("Independent Q-Learning (MARL)", "Independent_Q_Learning", dict(W6, family="marl", kind="value", mode="iql"), ["mpe"]),
+    ("VDN", "VDN", dict(W6, family="marl", kind="value", mode="vdn"), ["mpe"]),
+    ("QMIX", "QMIX", dict(W6, family="marl", kind="value", mode="qmix"), ["mpe"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -270,9 +287,21 @@ CFG.update({
     ("dreamer", "hc"): dict(total_steps=200_000, prefill=2000, warmup=100, batch_size=16, seq_len=25, horizon=15, buffer_episodes=200),
     ("dreamer", "bo"): dict(total_steps=100_000, prefill=1500, warmup=100, batch_size=8, seq_len=16, horizon=10, buffer_episodes=100,
                             max_episode_steps=200),
+    ("marl", "mpe"): dict(hidden=64, gamma=0.95),
     ("repr", "hc"): dict(total_steps=24_000, frames=30_000, batch_size=256, lr=1e-3, latent=8),
     ("repr", "bo"): dict(total_steps=24_000, frames=8000, batch_size=64, lr=3e-4, latent=128, ema=0.996, max_episode_steps=100_000),
 })
+MARL_KIND = {
+    "value": dict(total_steps=200_000, continuous=False, lr=5e-4, batch_size=64, buffer_size=50_000, warmup=1000, eps_end=0.05,
+                  eps_decay=20_000, target_update=200, mix_embed=32),
+    "onp": dict(total_steps=400_000, continuous=False, rollout_len=500, gae_lambda=0.95, lr_actor=3e-4, lr_critic=1e-3,
+                entropy_coef=0.01, critic_epochs=5, critic_batch=128),
+    "offc": dict(total_steps=200_000, continuous=True, lr_actor=1e-3, lr_critic=1e-3, batch_size=256, buffer_size=100_000,
+                 warmup=2500, tau=0.01, expl_noise=0.1, train_every=2),
+}
+MARL_MODE = {"a2c": dict(lr_actor=7e-4, critic_epochs=1), "ppo": dict(epochs=10, minibatches=4, clip=0.2),
+             "trpo": dict(max_kl=0.01, damping=0.1, cg_iters=10, ls_steps=10), "acktr": dict(lr_actor=0.25, kl_clip=0.001, damping=0.01, stat_decay=0.95),
+             "matd3": dict(policy_noise=0.1, noise_clip=0.25, policy_delay=2), "masac": dict(lr_alpha=3e-4)}
 WM_PLAN = {"latent": dict(horizon=12, candidates=256, batch_size=128, train_per_episode=50),
            "shoot": dict(horizon=15, candidates=256, batch_size=16, train_per_episode=20),
            "cem": dict(horizon=15, candidates=512, batch_size=16, train_per_episode=20)}
@@ -336,7 +365,7 @@ Pseudocode — {title}   (◀ = 기준 알고리즘 대비 바뀐 줄, 들여쓰
 
 IMPORTS = '''
 import argparse
-#@if family == "repr"
+#@if family in ("repr", "marl")
 import copy
 #@endif
 import csv
@@ -365,6 +394,11 @@ UTILS = '''
 # ======================================================================
 #@if pomdp
 {POMDP_ENV}
+#@elif game == "mpe"
+def make_env():
+    """MPE2 simple_spread (PettingZoo parallel API): 에이전트 3, 25 step, 연속/이산 행동은 CFG["continuous"]."""
+    from mpe2 import simple_spread_v4
+    return simple_spread_v4.parallel_env(continuous_actions=CFG["continuous"], **ENV_KWARGS)
 #@elif game == "bo"
 def make_env():
     """Breakout: legacy J_*/d_0*_breakout과 같은 전처리 (frame skip 4, 84x84 RGB, 목숨을 잃어도 계속)."""
@@ -410,13 +444,16 @@ def is_success(terminated, reward):
 #@elif game == "bo"
     """Breakout: 성공 개념 없음 (반환만 본다)."""
     return False
+#@elif game == "mpe"
+    """MPE: 성공 개념 없음 (팀 반환만 본다)."""
+    return False
 #@else
     """MountainCar·Acrobot·Taxi: 목표 도달 = terminated."""
     return bool(terminated)
 #@endif
 
 
-#@if family not in ("dyn", "mpc", "wmplan", "dreamer", "repr")
+#@if family not in ("dyn", "mpc", "wmplan", "dreamer", "repr", "marl")
 class ObsEncoder(nn.Module):
 #@if game in ("fl", "fl8", "taxi")
     """이산 관측(칸 번호) → one-hot 벡터."""
@@ -467,7 +504,11 @@ class Recorder:
     def __init__(self, out_dir, name, seed, window=100):
         os.makedirs(out_dir, exist_ok=True)
         self.out_dir, self.name, self.seed, self.window = out_dir, name, seed, window
+#@if game == "mpe"
+        self.threshold = None                      # MPE에는 기준값이 없다 (학습 곡선만 본다)
+#@else
         self.threshold = gym.spec(ENV_ID).reward_threshold
+#@endif
         self.returns, self.evals = [], []
         self.solved_episode = self.solved_step = self.first_success_step = None
         self.t0 = time.time()
@@ -1838,6 +1879,8 @@ def preprocess(text, feat, pc_text):
 
 def make_cfg(family, game, feat):
     c = dict(CFG[(family, game)])
+    if family == "marl":
+        c = {**MARL_KIND[feat["kind"]], **c, **MARL_MODE.get(feat["mode"], {})}
     if family == "wmplan":
         c.update(WM_PLAN["latent" if feat["model"] == "latent" else feat["planner"]])
     elif family == "dreamer":
@@ -1874,7 +1917,7 @@ def make_cfg(family, game, feat):
         if feat.get("adv", "none") != "none":
             c.update(demo_episodes=10, hidden_disc=64, lr_disc=3e-4, disc_steps=5, disc_batch=256,
                      info_constraint=0.5, beta_step=1e-3)
-    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr"):
+    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl"):
         if family == "bcil" and feat["method"] == "dagger":
             c["total_steps"] = 10
     elif family == "rdqn":
@@ -1967,6 +2010,8 @@ def build(num, title, stem, feat, game, cat):
         body += B6.DREAMER
     elif family == "repr":
         body += B6.REPR
+    elif family == "marl":
+        body += {"value": B7.MA_VALUE, "onp": B7.MA_ONP, "offc": B7.MA_OFFC}[feat["kind"]]
     else:
         body += BUFFERS + AC_NETS + DEMO + ac_train(feat)
     body += MAIN.format(device="cpu" if family == "onpolicy" else "auto")
@@ -1986,6 +2031,11 @@ def build(num, title, stem, feat, game, cat):
         head = head.replace("결과: runs/", "예산 --steps = gradient step 수, 결과: runs/")
     if family in ("wmplan", "dreamer"):
         head = head.replace("결과: runs/", "예산 --steps = 환경 step 수 (prefill 포함), 결과: runs/")
+    if family == "marl":
+        head = head.replace("시드는 첫 reset에만 준다. 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.",
+                            "시드는 첫 reset에만 준다. 반환 = episode 동안 모든 에이전트 보상의 합 (팀 반환).\n"
+                            "           기준값이 없어 학습 곡선(처음 10% 대비 최종 평균)으로만 판정한다.")
+        head = head.replace("결과: runs/", "예산 --steps = 결합 환경 step 수 (episode = 25 step), 결과: runs/")
     if game == "bo":
         head = head.replace("규칙     :", "환경     : ALE Breakout, legacy와 같은 전처리 (frame skip 4, 84 × 84 RGB, 목숨을 잃어도 계속, reset 뒤 FIRE)\n규칙     :")
     code = re.sub(r"\n{4,}", "\n\n\n", head + code) + "\n"
@@ -1993,7 +2043,7 @@ def build(num, title, stem, feat, game, cat):
 
 
 def main():
-    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog()}
+    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog(), **wg07_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)
