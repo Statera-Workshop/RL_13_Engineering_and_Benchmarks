@@ -148,6 +148,12 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "- Discrete actions for the value-based and on-policy files (centralized critic on the global state for the on-policy ones), "
              "continuous actions in [0, 1] for MADDPG, MATD3 and MASAC (centralized critics on all observations and actions). "
              "MAACKTR uses K-FAC for the actor and Adam for the critic."] if repo_id == "WG-RL-07" else []),
+          *(["- Distributed architectures are reproduced in one process: K actors (workers) are stepped in turn, each with its own "
+             "environment and its own, possibly stale, copy of the parameters. The algorithmic differences (V-trace correction, stale "
+             "behavior policies, prioritized replay with per-actor ε, gradient averaging, preemption of slow workers) are implemented; "
+             "wall-clock parallel speed-up is not.",
+             "- NGU and Agent57 use a feed-forward Q-network with 1-step targets and uniform replay instead of R2D2's recurrent learner."]
+            if repo_id == "WG-RL-11" else []),
           "",
           "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
     for m in models:

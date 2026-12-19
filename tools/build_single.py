@@ -23,6 +23,8 @@ from pc_wg02 import catalog as wg02_catalog   # noqa: E402
 import blocks_wg02 as BW                # noqa: E402
 import blocks_wg06 as B6                # noqa: E402
 import blocks_wg07 as B7                # noqa: E402
+import blocks_wg11 as B11               # noqa: E402
+from pc_wg11 import catalog as wg11_catalog   # noqa: E402
 from pc_wg07 import catalog as wg07_catalog   # noqa: E402
 from pc_wg06 import catalog as wg06_catalog   # noqa: E402
 import blocks_wg345 as B3               # noqa: E402
@@ -50,6 +52,9 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "Latent Representation (AE)": "W04", "Latent World Model": "W05", "Gaussian RSSM": "W06", "PlaNet (RSSM + CEM)": "W07",
          "Dreamer V1": "W08", "Dreamer V2": "W09", "Dreamer V3": "W10", "AutoEncoder": "R01", "Masked AutoEncoder": "R02",
          "MA-A2C": "N01", "MA-DQN": "N02", "MA-DDPG": "N03", "MA-PPO": "N04", "MA-SAC": "N05", "MA-TRPO": "N06", "MA-TD3": "N07",
+         "A3C": "F04", "IMPALA": "M02", "SEED-RL": "M03", "Asynchronous PPO (APPO)": "G05", "Distributed PPO (DPPO)": "G03",
+         "DD-PPO": "G04", "GORILA": "M01", "Ape-X": "M04", "Ape-X (DPG)": "M04", "QT-Opt": "M06", "NGU (Never Give Up)": "M07",
+         "Agent57": "M09", "MuZero": "M08",
          "MAACKTR": "N08", "Independent Q-Learning (MARL)": "N09", "VDN": "N10", "QMIX": "N11",
          "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
@@ -81,6 +86,7 @@ A = dict(family="ac", algo="ddpg", per=False, nstep=False, bc=False, dfd=False, 
 RB = dict(double=True, per=True, dueling=True, noisy=True, c51=True, nstep=True, clip=True)
 OFF = dict(family="offline", per=False, nstep=False, dfd=False, bc=False)
 W6 = dict(per=False, nstep=False, dfd=False, bc=False)
+DIST = lambda kind, mode: dict(W6, family="dist", kind=kind, mode=mode)
 ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("Q-Network", "Q_Network", dict(V, replay=False, target=False), ["fl", "mc", "cp"]),
     ("Deep SARSA (Q-Network SARSA)", "Deep_SARSA", dict(V, replay=False, target=False, sarsa=True), ["fl", "mc", "cp"]),
@@ -182,6 +188,20 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("Independent Q-Learning (MARL)", "Independent_Q_Learning", dict(W6, family="marl", kind="value", mode="iql"), ["mpe"]),
     ("VDN", "VDN", dict(W6, family="marl", kind="value", mode="vdn"), ["mpe"]),
     ("QMIX", "QMIX", dict(W6, family="marl", kind="value", mode="qmix"), ["mpe"]),
+    # WG-RL-11 + A3C (WG-RL-04) + MuZero (WG-RL-06), rl25
+    ("A3C", "A3C", DIST("ac", "a3c"), ["mc", "mcc", "cp"]),
+    ("IMPALA", "IMPALA", DIST("ac", "impala"), ["mc", "mcc"]),
+    ("SEED-RL", "SEED_RL", DIST("ac", "seed"), ["mc", "mcc"]),
+    ("Asynchronous PPO (APPO)", "APPO", DIST("ac", "appo"), ["mcc", "hc"]),
+    ("Distributed PPO (DPPO)", "DPPO", DIST("ac", "dppo"), ["mcc", "hc"]),
+    ("DD-PPO", "DD_PPO", DIST("ac", "ddppo"), ["mcc", "hc"]),
+    ("GORILA", "GORILA", DIST("value", "gorila"), ["mc"]),
+    ("Ape-X", "Ape_X", DIST("value", "apex"), ["mc"]),
+    ("Ape-X (DPG)", "Ape_X", DIST("value", "apex"), ["mcc"]),
+    ("QT-Opt", "QT_Opt", DIST("value", "qtopt"), ["mcc"]),
+    ("NGU (Never Give Up)", "NGU", DIST("ngu", "ngu"), ["mc"]),
+    ("Agent57", "Agent57", DIST("ngu", "agent57"), ["mc"]),
+    ("MuZero", "MuZero", DIST("muzero", "muzero"), ["fl", "cp", "mc"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -291,6 +311,30 @@ CFG.update({
     ("repr", "hc"): dict(total_steps=24_000, frames=30_000, batch_size=256, lr=1e-3, latent=8),
     ("repr", "bo"): dict(total_steps=24_000, frames=8000, batch_size=64, lr=3e-4, latent=128, ema=0.996, max_episode_steps=100_000),
 })
+DIST_GAME = {"mc": dict(hidden=64, gamma=0.99), "cp": dict(hidden=64, gamma=0.99), "mcc": dict(hidden=64, gamma=0.99),
+             "hc": dict(hidden=64, gamma=0.99), "fl": dict(hidden=64, gamma=0.97)}
+DIST_MODE = {
+    "a3c": dict(total_steps=300_000, actors=8, lr=7e-4, t_max=20, log_every=2000),
+    "impala": dict(total_steps=500_000, actors=8, lr=5e-4, rollout_len=20, rho_bar=1.0, c_bar=1.0, refresh=4, log_every=500),
+    "seed": dict(total_steps=500_000, actors=8, lr=5e-4, rollout_len=20, rho_bar=1.0, c_bar=1.0, log_every=500),
+    "appo": dict(total_steps=500_000, actors=8, lr=3e-4, rollout_len=64, epochs=2, minibatches=4, clip=0.2, rho_bar=1.0, c_bar=1.0,
+                 refresh=4, log_every=100),
+    "dppo": dict(total_steps=500_000, actors=8, lr=3e-4, rollout_len=256, epochs=10, minibatches=4, clip=0.2, gae_lambda=0.95, log_every=10),
+    "ddppo": dict(total_steps=500_000, actors=8, lr=3e-4, rollout_len=256, epochs=10, minibatches=4, clip=0.2, gae_lambda=0.95,
+                  preempt=0.6, log_every=10),
+    "gorila": dict(total_steps=500_000, actors=4, hidden=128, lr=5e-4, batch_size=64, buffer_size=100_000, warmup=2000, n_step=1,
+                   eps_end=0.05, eps_decay=100_000, target_update=1000, refresh=50, learn_per_loop=1),
+    "apex": dict(total_steps=500_000, actors=8, hidden=128, lr=5e-4, batch_size=64, buffer_size=100_000, warmup=2000, n_step=3,
+                 eps_base=0.4, alpha=0.6, beta0=0.4, target_update=1000, refresh=50, learn_per_loop=2),
+    "qtopt": dict(total_steps=300_000, actors=4, hidden=128, lr=1e-3, batch_size=64, buffer_size=100_000, warmup=2000, n_step=1,
+                  eps=0.1, cem_iters=2, cem_samples=64, cem_elites=6, target_update=500, refresh=1, learn_per_loop=1),
+    "ngu": dict(total_steps=500_000, actors=8, n_policies=8, hidden=128, emb_dim=32, lr=5e-4, beta=0.3, gamma_max=0.997, gamma_min=0.99,
+                buffer_size=200_000, batch_size=64, warmup=2000, eps=0.05, knn=10, kernel_eps=1e-3, max_sim=8.0, rnd_cap=5.0,
+                target_update=1000),
+    "muzero": dict(total_steps=50_000, hidden=64, latent=32, lr=1e-3, simulations=25, pucb_c=1.25, dirichlet=0.25, noise_frac=0.25,
+                   unroll=5, n_step=10, batch_size=128, buffer_games=500, warmup=500, train_every=2),
+}
+DIST_MODE["agent57"] = dict(DIST_MODE["ngu"], bandit_window=90, bandit_eps=0.5, bandit_bonus=1.0)
 MARL_KIND = {
     "value": dict(total_steps=200_000, continuous=False, lr=5e-4, batch_size=64, buffer_size=50_000, warmup=1000, eps_end=0.05,
                   eps_decay=20_000, target_update=200, mix_embed=32),
@@ -1878,7 +1922,20 @@ def preprocess(text, feat, pc_text):
 
 
 def make_cfg(family, game, feat):
-    c = dict(CFG[(family, game)])
+    c = dict(CFG[(family, game)]) if family != "dist" else {}
+    if family == "dist":
+        m = feat["mode"]
+        c = {**DIST_GAME[game], **DIST_MODE[m]}
+        c["entropy_coef"] = 0.01 if game in ("mc", "cp") else 0.0
+        if m == "apex" and game == "mcc":
+            c.update(total_steps=300_000, lr_actor=1e-3, lr=1e-3, tau=0.005, sigma_min=0.05, sigma_max=0.5, n_step=3)
+        if m in ("appo", "dppo", "ddppo") and game == "hc":
+            c["total_steps"] = 1_000_000
+        if m == "a3c" and game == "cp":
+            c["total_steps"] = 200_000
+        if m == "muzero":
+            c.update({"fl": dict(total_steps=10_000), "cp": dict(total_steps=50_000, gamma=0.997),
+                      "mc": dict(total_steps=100_000, gamma=0.997)}[game])
     if family == "marl":
         c = {**MARL_KIND[feat["kind"]], **c, **MARL_MODE.get(feat["mode"], {})}
     if family == "wmplan":
@@ -1917,7 +1974,7 @@ def make_cfg(family, game, feat):
         if feat.get("adv", "none") != "none":
             c.update(demo_episodes=10, hidden_disc=64, lr_disc=3e-4, disc_steps=5, disc_batch=256,
                      info_constraint=0.5, beta_step=1e-3)
-    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl"):
+    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl", "dist"):
         if family == "bcil" and feat["method"] == "dagger":
             c["total_steps"] = 10
     elif family == "rdqn":
@@ -2010,6 +2067,8 @@ def build(num, title, stem, feat, game, cat):
         body += B6.DREAMER
     elif family == "repr":
         body += B6.REPR
+    elif family == "dist":
+        body += {"ac": B11.DIST_AC, "value": B11.DIST_VALUE, "ngu": B11.NGU, "muzero": B11.MUZERO}[feat["kind"]]
     elif family == "marl":
         body += {"value": B7.MA_VALUE, "onp": B7.MA_ONP, "offc": B7.MA_OFFC}[feat["kind"]]
     else:
@@ -2031,6 +2090,9 @@ def build(num, title, stem, feat, game, cat):
         head = head.replace("결과: runs/", "예산 --steps = gradient step 수, 결과: runs/")
     if family in ("wmplan", "dreamer"):
         head = head.replace("결과: runs/", "예산 --steps = 환경 step 수 (prefill 포함), 결과: runs/")
+    if family == "dist" and feat["kind"] != "muzero":
+        head = head.replace("규칙     :", "분산     : 한 프로세스에서 actor(worker) 여러 개를 차례로 돌려 분산 구조를 재현한다 (실제 병렬 아님).\n"
+                            "           actor마다 자기 환경과 (늦게 동기화되는) 파라미터 사본을 갖는다.\n규칙     :")
     if family == "marl":
         head = head.replace("시드는 첫 reset에만 준다. 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.",
                             "시드는 첫 reset에만 준다. 반환 = episode 동안 모든 에이전트 보상의 합 (팀 반환).\n"
@@ -2043,7 +2105,7 @@ def build(num, title, stem, feat, game, cat):
 
 
 def main():
-    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog(), **wg07_catalog()}
+    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog(), **wg07_catalog(), **wg11_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)
