@@ -24,6 +24,8 @@ import blocks_wg02 as BW                # noqa: E402
 import blocks_wg06 as B6                # noqa: E402
 import blocks_wg07 as B7                # noqa: E402
 import blocks_wg11 as B11               # noqa: E402
+import blocks_wg12 as B12               # noqa: E402
+from pc_wg12 import catalog as wg12_catalog   # noqa: E402
 from pc_wg11 import catalog as wg11_catalog   # noqa: E402
 from pc_wg07 import catalog as wg07_catalog   # noqa: E402
 from pc_wg06 import catalog as wg06_catalog   # noqa: E402
@@ -55,6 +57,9 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "A3C": "F04", "IMPALA": "M02", "SEED-RL": "M03", "Asynchronous PPO (APPO)": "G05", "Distributed PPO (DPPO)": "G03",
          "DD-PPO": "G04", "GORILA": "M01", "Ape-X": "M04", "Ape-X (DPG)": "M04", "QT-Opt": "M06", "NGU (Never Give Up)": "M07",
          "Agent57": "M09", "MuZero": "M08",
+         "Meta-Gradient RL (A2C)": "P01", "RL² (PPO)": "P02", "SNAIL": "P03", "MAML": "P06", "Harlow Visual Fixation Task": "P10",
+         "Curriculum Learning": "H19", "Hierarchical RL (Options)": "H20", "GCIL (Goal-Conditioned Imitation)": "H18", "POMCP": "L08",
+         "EAIRL": "H10",
          "MAACKTR": "N08", "Independent Q-Learning (MARL)": "N09", "VDN": "N10", "QMIX": "N11",
          "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
@@ -77,6 +82,9 @@ GAMES = {
     "mcc": ("MountainCarContinuous", "MountainCarContinuous-v0", {}),
     "bo": ("Breakout", "ALE/Breakout-v5", {}),
     "mpe": ("SimpleSpread", "simple_spread_v4", {"N": 3, "local_ratio": 0.5, "max_cycles": 25}),
+    "flr": ("FrozenLakeRandomMaps", "FrozenLake-v1", {"is_slippery": False}),
+    "harlow": ("Harlow", "Harlow", {}),
+    "pogrid": ("HiddenGoalGrid", "HiddenGoalGrid", {}),
 }
 
 V = dict(family="value", replay=True, target=True, double=False, per=False, dueling=False,
@@ -87,6 +95,7 @@ RB = dict(double=True, per=True, dueling=True, noisy=True, c51=True, nstep=True,
 OFF = dict(family="offline", per=False, nstep=False, dfd=False, bc=False)
 W6 = dict(per=False, nstep=False, dfd=False, bc=False)
 DIST = lambda kind, mode: dict(W6, family="dist", kind=kind, mode=mode)
+META = lambda mode: dict(W6, family="meta", mode=mode)
 ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("Q-Network", "Q_Network", dict(V, replay=False, target=False), ["fl", "mc", "cp"]),
     ("Deep SARSA (Q-Network SARSA)", "Deep_SARSA", dict(V, replay=False, target=False, sarsa=True), ["fl", "mc", "cp"]),
@@ -202,6 +211,17 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("NGU (Never Give Up)", "NGU", DIST("ngu", "ngu"), ["mc"]),
     ("Agent57", "Agent57", DIST("ngu", "agent57"), ["mc"]),
     ("MuZero", "MuZero", DIST("muzero", "muzero"), ["fl", "cp", "mc"]),
+    # WG-RL-12 + 보류 모델 (rl26)
+    ("Meta-Gradient RL (A2C)", "Meta_Gradient_A2C", META("metagrad"), ["fl", "cp"]),
+    ("RL² (PPO)", "RL2_PPO", META("rl2"), ["flr"]),
+    ("SNAIL", "SNAIL", META("snail"), ["flr"]),
+    ("MAML", "MAML", META("maml"), ["flr"]),
+    ("Harlow Visual Fixation Task", "Harlow", META("harlow"), ["harlow"]),
+    ("Curriculum Learning", "Curriculum", META("curric"), ["flr"]),
+    ("Hierarchical RL (Options)", "Option_Critic", META("options"), ["fl8"]),
+    ("GCIL (Goal-Conditioned Imitation)", "GCIL", META("gcil"), ["fl"]),
+    ("POMCP", "POMCP", META("pomcp"), ["pogrid"]),
+    ("EAIRL", "EAIRL", dict(O, mode="ppo", adv="eairl", bc=True), ["mcc"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -333,6 +353,24 @@ DIST_MODE = {
                 target_update=1000),
     "muzero": dict(total_steps=50_000, hidden=64, latent=32, lr=1e-3, simulations=25, pucb_c=1.25, dirichlet=0.25, noise_frac=0.25,
                    unroll=5, n_step=10, batch_size=128, buffer_games=500, warmup=500, train_every=2),
+}
+_SEQ = dict(hidden=64, lr=3e-4, gamma=0.99, gae_lambda=0.95, clip=0.2, epochs=4, entropy_coef=0.01, log_every=20)
+META_MODE = {
+    "rl2": dict(total_steps=1_000_000, **_SEQ, batch_trials=32, trials_per_minibatch=8, episodes_per_trial=3),
+    "snail": dict(total_steps=500_000, **_SEQ, batch_trials=16, trials_per_minibatch=4, episodes_per_trial=3),
+    "harlow": dict(total_steps=300_000, **dict(_SEQ, lr=1e-3, gamma=0.9), batch_trials=64, trials_per_minibatch=16,
+                   harlow_trials=6, harlow_objects=50, harlow_dim=8),
+    "maml": dict(total_steps=1_000_000, hidden=64, meta_lr=1e-3, inner_lr=0.5, gamma=0.99, meta_batch=10, episodes=10,
+                 first_order=False, log_every=10),
+    "metagrad": dict(total_steps=300_000, hidden=64, lr=0.05, grad_clip=1.0, meta_lr=1e-3, gamma_init=0.95, gamma_outer=0.99,
+                     rollout_len=20, entropy_coef=0.01, log_every=500),
+    "curric": dict(total_steps=400_000, hidden=128, lr=5e-4, gamma=0.99, batch_size=64, buffer_size=50_000, warmup=1000,
+                   eps_end=0.05, eps_decay=100_000, target_update=500, stages=[4, 6, 8], advance_at=0.8, eval_every=20, eval_maps=10),
+    "options": dict(total_steps=1_000_000, options=4, gamma=0.99, lr_critic=0.5, lr_theta=0.25, lr_beta=0.25, xi=0.01,
+                    temperature=1.0, eps=0.1),
+    "gcil": dict(total_steps=100_000, hidden=64, lr=1e-3, eps=0.2, buffer_size=100_000, demo_goals=3, updates_per_episode=4,
+                 batch_size=64, max_len=30),
+    "pomcp": dict(total_steps=1500, simulations=200, ucb_c=10.0, particles=200, max_depth=30, gamma=0.95, p_obs=0.85),
 }
 DIST_MODE["agent57"] = dict(DIST_MODE["ngu"], bandit_window=90, bandit_eps=0.5, bandit_bonus=1.0)
 MARL_KIND = {
@@ -548,7 +586,7 @@ class Recorder:
     def __init__(self, out_dir, name, seed, window=100):
         os.makedirs(out_dir, exist_ok=True)
         self.out_dir, self.name, self.seed, self.window = out_dir, name, seed, window
-#@if game == "mpe"
+#@if game in ("mpe", "harlow", "pogrid")
         self.threshold = None                      # MPE에는 기준값이 없다 (학습 곡선만 본다)
 #@else
         self.threshold = gym.spec(ENV_ID).reward_threshold
@@ -1922,7 +1960,11 @@ def preprocess(text, feat, pc_text):
 
 
 def make_cfg(family, game, feat):
-    c = dict(CFG[(family, game)]) if family != "dist" else {}
+    c = dict(CFG[(family, game)]) if family not in ("dist", "meta") else {}
+    if family == "meta":
+        c = dict(META_MODE[feat["mode"]])
+        if feat["mode"] == "metagrad" and game == "fl":
+            c["total_steps"] = 200_000
     if family == "dist":
         m = feat["mode"]
         c = {**DIST_GAME[game], **DIST_MODE[m]}
@@ -1974,7 +2016,9 @@ def make_cfg(family, game, feat):
         if feat.get("adv", "none") != "none":
             c.update(demo_episodes=10, hidden_disc=64, lr_disc=3e-4, disc_steps=5, disc_batch=256,
                      info_constraint=0.5, beta_step=1e-3)
-    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl", "dist"):
+        if feat.get("adv") == "eairl":
+            c.update(lambda_info=0.1)
+    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl", "dist", "meta"):
         if family == "bcil" and feat["method"] == "dagger":
             c["total_steps"] = 10
     elif family == "rdqn":
@@ -2067,6 +2111,11 @@ def build(num, title, stem, feat, game, cat):
         body += B6.DREAMER
     elif family == "repr":
         body += B6.REPR
+    elif family == "meta":
+        m = feat["mode"]
+        body += (B12.META_SEQ if m in ("rl2", "snail", "harlow") else
+                 {"maml": B12.MAML, "metagrad": B12.METAGRAD, "curric": B12.CURRIC, "options": B12.OPTIONS,
+                  "gcil": B12.GCIL, "pomcp": B12.POMCP}[m])
     elif family == "dist":
         body += {"ac": B11.DIST_AC, "value": B11.DIST_VALUE, "ngu": B11.NGU, "muzero": B11.MUZERO}[feat["kind"]]
     elif family == "marl":
@@ -2105,7 +2154,7 @@ def build(num, title, stem, feat, game, cat):
 
 
 def main():
-    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog(), **wg07_catalog(), **wg11_catalog()}
+    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog(), **wg07_catalog(), **wg11_catalog(), **wg12_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)

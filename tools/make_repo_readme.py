@@ -154,6 +154,14 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "wall-clock parallel speed-up is not.",
              "- NGU and Agent57 use a feed-forward Q-network with 1-step targets and uniform replay instead of R2D2's recurrent learner."]
             if repo_id == "WG-RL-11" else []),
+          *(["- Task distribution for RL², SNAIL, MAML and the curriculum: FrozenLake random maps (`generate_random_map`, p = 0.8, not slippery); "
+             "a trial of RL² and SNAIL is 3 episodes on the same map with the memory kept across them.",
+             "- Harlow: a small reimplementation of the Harlow task (two new objects per episode, one rewarded throughout, 6 choices, "
+             "positions shuffled); the return is the number of correct choices.",
+             "- MAML records the returns after one adaptation step; the curriculum records greedy evaluation episodes on 8 × 8 random maps only. "
+             "The meta-gradient A2C learns the discount γ = σ(η). Option-Critic is tabular on FrozenLake 8 × 8.",
+             "- Not implemented: SPIRAL and SiMPL (marked optional, need other environments), Pearl (a library, not an algorithm), "
+             "MAMBA and MACAW (planned for a later release)."] if repo_id == "WG-RL-12" else []),
           "",
           "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
     for m in models:

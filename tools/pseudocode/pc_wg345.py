@@ -165,6 +165,9 @@ GAIL = _adv(["Update the discriminator D(s, a) for K_D steps: maximize mean_{D_E
 AIRL = _adv(["Update the discriminator for K_D steps (same objective) with D = exp(f) / (exp(f) + π(a | s)),",
              "f(s, a, s') = g(s) + γ h(s') − h(s)"],
             "r_t ← f(s_t, a_t, s_{t+1}) − log π(a_t | s_t)", "")
+EAIRL = _adv(["Update the discriminator for K_D steps with f(s, a, s') = g(s) + γ Φ(s') − Φ(s), Φ = empowerment estimate;",
+              "update the inverse model q(a | s, s') by likelihood and w(a | s), Φ(s) on L_I = (log q(a | s, s') − log w(a | s) − Φ(s))²"],
+             "r_t ← f(s_t, a_t, s_{t+1}) − log π(a_t | s_t) − λ_I L_I(s_t, a_t, s_{t+1})", ", info weight λ_I")
 VAIL = _adv(["Update encoder E(z | s, a) and D(z) for K_D steps: minimize BCE + β (mean KL(E(z | s, a) ‖ N(0, I)) − I_c),",
              "then β ← max(0, β + α_β (KL − I_c))   (variational information bottleneck)"],
             "r_t ← −log(1 − D(μ_E(s_t, a_t)))", ", bottleneck I_c, dual step α_β")
@@ -195,4 +198,5 @@ def catalog():
         "AIRL": (AIRL, "GAIL", "보상 구조를 분리한 판별기"),
         "VAIL": (VAIL, "GAIL", "판별기 정보 병목"),
         "VAIRL": (VAIRL, "AIRL", "AIRL + 정보 병목"),
+        "EAIRL": (EAIRL, "AIRL", "empowerment 정규화 AIRL (potential = empowerment)"),
     }

@@ -512,6 +512,9 @@ class RND(nn.Module):
 class Discriminator(nn.Module):
 #@if adv in ("gail", "vail")
     """판별기 D(s, a): logit > 0 이면 전문가 쪽."""
+#@elif adv == "eairl"
+    """EAIRL 판별기: f(s, a, s') = g(s) + γ Φ(s') − Φ(s) (Φ = empowerment 추정, 판별기 손실로는 갱신 안 함),
+    logit = f − log π(a | s).  empowerment: 역모형 q(a | s, s'), source 정책 w(a | s), Φ(s) (변분 정보 최대화)."""
 #@else
     """AIRL 판별기: f(s, a, s') = g(s) + γ h(s') − h(s),  logit = f − log π(a | s)."""
 #@endif
@@ -528,6 +531,10 @@ class Discriminator(nn.Module):
         self.head = nn.Linear(z_dim, 1)
 #@elif adv == "airl"
         self.g, self.h = mlp(o, 1), mlp(o, 1)
+#@elif adv == "eairl"
+        self.g, self.phi = mlp(o, 1), mlp(o, 1)
+        self.q_inv, self.w_src = mlp(2 * o, act_dim), mlp(o, act_dim)                # 평균만 학습, 표준편차 고정
+        self.act_std = 0.5
 #@else
         self.g_encoder, self.g_head, self.h = mlp(o, 2 * z_dim), nn.Linear(z_dim, 1), mlp(o, 1)
 #@endif
@@ -554,10 +561,25 @@ class Discriminator(nn.Module):
 #@elif adv == "airl"
         f = self.g(x).squeeze(-1) + self.gamma * (1 - done) * self.h(x2).squeeze(-1) - self.h(x).squeeze(-1)
         return f - logp, kl
+#@elif adv == "eairl"
+        with torch.no_grad():
+            p1, p0 = self.phi(x2).squeeze(-1), self.phi(x).squeeze(-1)
+        f = self.g(x).squeeze(-1) + self.gamma * (1 - done) * p1 - p0
+        return f - logp, kl
 #@else
         z, kl = self.bottleneck(self.g_encoder(x), sample)
         f = self.g_head(z).squeeze(-1) + self.gamma * (1 - done) * self.h(x2).squeeze(-1) - self.h(x).squeeze(-1)
         return f - logp, kl
+#@endif
+#@if adv == "eairl"
+
+    def info_loss(self, s, a, s2):
+        """L_I = (log q(a | s, s') − log w(a | s) − Φ(s))²  (Φ·w 갱신)  +  역모형 음의 log-likelihood (q 갱신)."""
+        x, x2 = self.enc(s), self.enc(s2)
+        lq = torch.distributions.Normal(self.q_inv(torch.cat([x, x2], -1)), self.act_std).log_prob(a).sum(-1)
+        lw = torch.distributions.Normal(self.w_src(x), self.act_std).log_prob(a).sum(-1)
+        li = (lq.detach() - lw - self.phi(x).squeeze(-1)) ** 2
+        return li, -lq
 #@endif
 #@endif
 '''
@@ -605,6 +627,10 @@ PPO_MID = '''#@if intrinsic == "icm"
             lpol, kl_p = disc.logits(sb[pi_], ab[pi_], s2b[pi_], db_[pi_], logp_old[pi_])
             loss_d = F.binary_cross_entropy_with_logits(le, torch.ones_like(le)) + \\
                 F.binary_cross_entropy_with_logits(lpol, torch.zeros_like(lpol))
+#@if adv == "eairl"
+            li, nll_q = disc.info_loss(sb[pi_], ab[pi_], s2b[pi_])
+            loss_d = loss_d + (li + nll_q).mean()                                # empowerment (변분 정보 최대화)
+#@endif
 #@if adv in ("vail", "vairl")
             kl_mean = 0.5 * (kl_e.mean() + kl_p.mean())
             loss_d = loss_d + beta_ib * (kl_mean - cfg["info_constraint"])
@@ -619,6 +645,9 @@ PPO_REWARD = '''#@if adv in ("gail", "vail")
             rs = F.softplus(disc.logits(sb, ab, s2b, to_t(ts, device), logp_old, sample=False)[0]).cpu().numpy()   # −log(1 − D)
 #@elif adv in ("airl", "vairl")
             rs = disc.logits(sb, ab, s2b, to_t(ts, device), logp_old, sample=False)[0].cpu().numpy()             # f − log π
+#@elif adv == "eairl"
+            rs = (disc.logits(sb, ab, s2b, to_t(ts, device), logp_old, sample=False)[0]
+                  - cfg["lambda_info"] * disc.info_loss(sb, ab, s2b)[0]).cpu().numpy()                   # f − log π − λ_I L_I
 #@endif
 '''
 PPO_ICM_UPDATE = '''#@if intrinsic == "icm"
