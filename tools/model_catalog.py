@@ -196,6 +196,46 @@ m("L06", "L POMDP", "Decision Transformer", "-", "반환 조건부 sequence 모�
 m("L07", "L POMDP", "GTrXL", "F08", "게이트 Transformer-XL 기억으로 PPO", {MC: "예정", CP: "예정"}, note="서적 Vol30 07_05에서 추가")
 m("L08", "L POMDP", "POMCP", "M08", "belief state(입자) MCTS 계획", {FL: "선택"}, "부분 관측 격자(자체)", st="선택", note="서적 Vol30 07_04에서 추가")
 
+# ---- PAI-SG Taxonomy 정리로 추가 (2026-12-21, 사용자 결정: A·B·C 묶음 전부). 서적 위치는 가장 가까운 절 (교재 목차 밖)
+m("E16", "E 가치 기반", "Bootstrapped DQN", "E04", "공유 몸통 + Q head K개, episode마다 head 하나로 깊은 탐색", {MC: E}, "", note="2026-12-21 추가 (B: 표준 분류의 기준 모델)")
+m("F16", "F 정책 기반", "ACKTR", "F03", "Kronecker 분해(K-FAC) 자연 경사 + 신뢰 영역 크기 조절", {MCC: E, CP: E}, "", note="2026-12-21 추가 (B: 표준 분류의 기준 모델)")
+m("F17", "F 정책 기반", "ACER", "F03", "off-policy actor-critic: Retrace Q, 절단 IS + bias 보정, 효율적 TRPO", {CP: E}, "", note="2026-12-21 추가 (C: 선택)")
+m("F18", "F 정책 기반", "PPG (Phasic Policy Gradient)", "F08", "정책 단계(PPO) + 보조 단계(가치 증류, KL 유지)", {MCC: E, CP: E}, "", note="2026-12-21 추가 (C: 선택)")
+m("F19", "F 정책 기반", "MPO", "F12", "E-step 비모수 정책(KL 제약) → M-step 지도 적합", {MCC: E, HC: E}, "", note="2026-12-21 추가 (C: 선택)")
+m("F20", "F 정책 기반", "HER (Hindsight Experience Replay)", "F09", "도달한 상태를 목표로 재라벨해 희소 목표 보상 학습", {FL: E}, "FrozenLake 무작위 목표 (목표 조건 DQN/DDPG)", note="2026-12-21 추가 (B: 표준 분류의 기준 모델)")
+m("F21", "F 정책 기반", "Residual RL", "F10", "기존 제어기 출력 + 학습한 잔차 정책", {IP: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("J10", "J 오프라인 (모델 없음)", "TD3+BC", "F10", "TD3 actor 손실에 BC 항 추가 (정규화 λ)", {MCC: E, HC: E}, "", note="2026-12-21 추가 (B: 표준 분류의 기준 모델)")
+m("J11", "J 오프라인 (모델 없음)", "AWAC", "F12", "advantage 가중 actor 갱신, 오프라인 → 온라인 미세조정", {MCC: E, HC: E}, "", note="2026-12-21 추가 (B: 표준 분류의 기준 모델)")
+m("J12", "J 오프라인 (모델 없음)", "BEAR", "J01", "MMD로 데이터 행동의 지지(support) 안에 정책 제약", {MCC: E, HC: E}, "", note="2026-12-21 추가 (C: 선택)")
+m("L09", "L POMDP", "Trajectory Transformer", "L06", "(s, a, r, R) 토큰 sequence 모델 + beam search 계획", {MCC: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("L10", "L POMDP", "Diffuser", "L06", "궤적 확산 모델 + 가치 guidance 계획", {MCC: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("L11", "L POMDP", "Decision Diffuser", "L10", "반환 조건부 상태 확산 + 역동역학으로 행동", {MCC: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("N12", "N 다중 에이전트", "COMA", "N01", "중앙 critic의 반사실(counterfactual) 기준선 advantage", {}, "MPE2 simple_spread (이산)", note="2026-12-21 추가 (B: 표준 분류의 기준 모델)")
+m("N13", "N 다중 에이전트", "QPLEX", "N11", "duplex dueling 분해 (IGM 완전 표현)", {}, "MPE2 simple_spread (이산)", note="2026-12-21 추가 (C: 선택)")
+m("P11", "P 메타 RL", "PEARL (알고리즘)", "F12", "확률적 과제 잠재 z(context encoder) + SAC, off-policy 메타 RL", {MCC: E}, "MountainCarCont 물리 변경(과제 분포)", note="2026-12-21 추가 (B: 표준 분류의 기준 모델)")
+m("P12", "P 메타 RL", "VariBAD", "P02", "VAE task belief + belief 조건 정책 (Bayes-adaptive)", {FL: E}, "FrozenLake 무작위 지도(과제 분포)", note="2026-12-21 추가 (C: 선택)")
+m("P13", "P 메타 RL", "Online Policy Adaptation (RMA)", "F08", "환경 인자 encoder(teacher) → 행동 이력 적응 모듈(student)", {MCC: E}, "MountainCarCont 물리 변경(과제 분포)", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("W11", "W 세계 모델", "World Models (Ha & Schmidhuber)", "W04", "VAE(V) + MDN-RNN(M) + 선형 제어기(C, CMA-ES)", {CP: E, BO: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("W12", "W 세계 모델", "PETS", "W03", "확률적 앙상블 동역학 + TS 전파 + CEM MPC", {CP: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("W13", "W 세계 모델", "MBPO", "W12 + F12", "앙상블 모델의 짧은 branched rollout으로 SAC 학습", {MCC: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("W14", "W 세계 모델", "PILCO", "W01", "Gaussian process 동역학 + 해석적 기대 비용 정책 경사", {IP: E, MCC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("W15", "W 세계 모델", "TD-MPC", "W07", "잠재 TOLD 모델 + TD 가치 + MPPI 계획", {CP: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("W16", "W 세계 모델", "TD-MPC2", "W15", "SimNorm 잠재, 이산 회귀 가치, 대규모 다과제", {HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("W17", "W 세계 모델", "IRIS", "W10", "이산 autoencoder 토큰 + Transformer 세계 모델 + 상상 학습", {BO: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("W18", "W 세계 모델", "DIAMOND", "W10", "픽셀 확산 세계 모델 + 상상 actor-critic", {BO: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("W19", "W 세계 모델", "AlphaZero (MCTS + 자기 대국)", "-", "알려진 규칙 모델 + pUCT MCTS + 정책·가치 신경망", {FL: E}, "TicTacToe 자체 구현 (자기 대국)", note="2026-12-21 추가 (B: 표준 분류의 기준 모델)")
+m("Q01", "Q 최적 제어", "iLQR", "-", "궤적 주변 선형화 + 2차 비용, 역방향 Riccati", {IP: E, MCC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("Q02", "Q 최적 제어", "DDP", "Q01", "동역학 2차 항까지 포함한 역방향 전파", {IP: E, MCC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("Q03", "Q 최적 제어", "MPPI", "-", "표집 궤적의 비용 가중 평균 MPC (경로 적분)", {IP: E, MCC: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("S01", "S 학습 동역학", "Neural ODE (동역학)", "W01", "ds/dt = f_θ(s, a), ODE solver 적분", {IP: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("S02", "S 학습 동역학", "HNN (Hamiltonian NN)", "S01", "Hamiltonian H_θ에서 대칭 기울기로 에너지 보존", {IP: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("S03", "S 학습 동역학", "Deep Koopman", "W01", "encoder 잠재에서 선형 전이 K (+ 행동 B)", {IP: E, HC: E}, "", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("S04", "S 학습 동역학", "Deep Kalman Filter", "W06", "비선형 Gaussian 상태공간 + 변분 추론", {IP: E, HC: E}, "KITTI oxts 시계열 (PAI-SG)", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("S05", "S 학습 동역학", "VRNN", "W06", "RNN 은닉 상태마다 VAE 잠재", {IP: E, HC: E}, "KITTI oxts 시계열 (PAI-SG)", note="2026-12-21 추가 (A: PAI-SG에서 RL(3070)로 넘김)")
+m("T01", "T 선호 학습 (RLHF)", "RLHF (보상 모델 + PPO)", "F08", "쌍 선호 → Bradley-Terry 보상 모델 → KL 제약 PPO", {CP: E}, "합성 궤적 선호 (CartPole)", note="2026-12-21 추가 (C: 선택)")
+m("T02", "T 선호 학습 (RLHF)", "DPO", "T01", "보상 모델 없이 선호 쌍에서 정책 직접 최적화", {CP: E}, "합성 궤적 선호 (CartPole)", note="2026-12-21 추가 (C: 선택)")
+m("T03", "T 선호 학습 (RLHF)", "GRPO", "F08", "그룹 표본의 상대 이점, critic 없는 PPO", {CP: E}, "합성 과제 (CartPole)", note="2026-12-21 추가 (C: 선택)")
+
 # ---- 워킹 그룹 저장소 · 서적 위치
 REPOS = [
     ("WG-RL-01", "Classic_Tabular", "Vol10 Ch01~05", "밴딧·DP·MC·TD·Dyna (표 기반)", "Windows CPU", "FrozenLake, 10-armed testbed", 1),
@@ -216,6 +256,12 @@ REPOS = [
 
 def repo_of(i):
     p, n = i[0], int(i[1:])
+    if i in ("F16", "F17", "F18") or p == "T":
+        return "WG-RL-04"
+    if p == "Q":
+        return "WG-RL-02"
+    if p == "S":
+        return "WG-RL-06"
     if p == "C" or (p == "D" and n not in (14, 17)):
         return "WG-RL-01"
     if (p == "D" and n in (14, 17)) or (p == "E" and n in (1, 2)) or (p == "W" and n <= 3):
@@ -271,6 +317,7 @@ BOOK = {  # 모델 → 서적 v3 1차 위치
     "M01": "V30 09_03", "M02": "V30 09_03", "M03": "V30 09_03", "M04": "V30 09_03", "M06": "V30 09_03",
     "G03": "V30 09_03", "G04": "V30 09_03", "G05": "V30 09_03", "M07": "V30 09_04", "M09": "V30 09_04",
 }
+BOOK.update({"E16": "V30 01_06", "F16": "V30 02_05", "F17": "V30 02_03", "F18": "V30 02_06", "F19": "V30 03_03", "F20": "V30 03_05", "F21": "V30 03_02", "J10": "V30 06_08", "J11": "V30 06_08", "J12": "V30 06_08", "L09": "V30 07_05", "L10": "V30 07_05", "L11": "V30 07_05", "N12": "V30 05_05", "N13": "V30 05_04", "P11": "V30 09_01", "P12": "V30 09_01", "P13": "V30 09_01", "W11": "V30 04_02", "W12": "V10 07_02", "W13": "V10 07_02", "W14": "V10 07_02", "W15": "V30 04_04", "W16": "V30 04_05", "W17": "V30 04_05", "W18": "V30 04_05", "W19": "V30 04_04", "Q01": "V10 07_02", "Q02": "V10 07_02", "Q03": "V10 07_02", "S01": "V10 07_01", "S02": "V10 07_01", "S03": "V10 07_01", "S04": "V10 07_01", "S05": "V10 07_01", "T01": "-", "T02": "-", "T03": "-"})
 for x in X:
     x["repo"] = repo_of(x["id"])
     x["sec"] = BOOK[x["id"]]

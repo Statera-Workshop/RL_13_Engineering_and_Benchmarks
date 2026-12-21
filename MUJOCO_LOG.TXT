@@ -17462,3 +17462,7 @@ WARNING Sun Dec 20 04:58:37 2026: compiler attribute 'settotalmass' is deprecate
 
 WARNING Sun Dec 20 04:59:07 2026: compiler attribute 'settotalmass' is deprecated and will be removed in a future release: scale the masses and densities in the model, or call mj_setTotalmass and mj_setConst on the compiled model
 
+WARNING Mon Dec 21 14:33:38 2026: compiler attribute 'settotalmass' is deprecated and will be removed in a future release: scale the masses and densities in the model, or call mj_setTotalmass and mj_setConst on the compiled model
+
+WARNING Mon Dec 21 14:37:04 2026: compiler attribute 'settotalmass' is deprecated and will be removed in a future release: scale the masses and densities in the model, or call mj_setTotalmass and mj_setConst on the compiled model
+

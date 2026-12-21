@@ -141,7 +141,18 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "FIRE after reset) and episodes capped at 200 agent steps; Breakout has no reward threshold, so only the learning curve is judged.",
              "- Representation learning (W04, R01–R07) uses no reward: `--steps` counts gradient steps on random-action frames, the last 10% "
              "are held out, and the learning check requires the held-out loss to halve, the autoencoders to beat the mean-image baseline "
-             "and the JEPA target latents not to collapse (`latent_std` >= 0.05)."] if repo_id == "WG-RL-06" else []),
+             "and the JEPA target latents not to collapse (`latent_std` >= 0.05).",
+             "- Learned dynamics (S01–S05: Neural ODE, HNN, Deep Koopman, Deep Kalman Filter, VRNN) use no reward: data are episodes of a "
+             "noisy rule policy (InvertedPendulum) or random actions (HalfCheetah), the last 10% of the episodes are held out, `--steps` counts "
+             "gradient steps, and the learning check requires the held-out 16-step open-loop prediction error (normalized MSE, after 8 context "
+             "states) to halve and to beat the no-change baseline. HNN uses the generalized velocities in place of canonical momenta "
+             "and adds learned damping and an input map (port-Hamiltonian form)."] if repo_id == "WG-RL-06" else []),
+          *(["- Optimal control (Q01–Q03: iLQR, DDP, MPPI) plans and does not learn: the dynamics model is a copy of the simulator "
+             "(a separate MuJoCo `MjData`, or the same equations in numpy for MountainCarContinuous), derivatives are finite differences, "
+             "and the plan is recomputed every step (receding horizon). `--steps` counts environment steps; the learning check uses "
+             "normalized = 100 × (return − random) / (reward threshold − random) >= 50.",
+             "- iLQR and DDP on MountainCarContinuous start from the best of several random bang-bang control sequences, because a local "
+             "method started from zero controls does not find the swing-up."] if repo_id == "WG-RL-02" else []),
           *(["- Environment: MPE2 `simple_spread_v4` (3 agents, 25 steps per episode, time limit only, `local_ratio` 0.5). "
              "The return in `train.csv` is the team return (sum of all agents' rewards over the episode); `--steps` counts joint steps.",
              "- There is no reward threshold, so the learning check compares the final average with the first 10% of the episodes.",

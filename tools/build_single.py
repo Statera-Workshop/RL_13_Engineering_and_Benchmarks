@@ -25,6 +25,7 @@ import blocks_wg06 as B6                # noqa: E402
 import blocks_wg07 as B7                # noqa: E402
 import blocks_wg11 as B11               # noqa: E402
 import blocks_wg12 as B12               # noqa: E402
+import blocks_qs as BQS                 # noqa: E402
 from pc_wg12 import catalog as wg12_catalog   # noqa: E402
 from pc_wg11 import catalog as wg11_catalog   # noqa: E402
 from pc_wg07 import catalog as wg07_catalog   # noqa: E402
@@ -35,6 +36,7 @@ import blocks_wg09 as B9                # noqa: E402
 from pc_wg09 import catalog as wg09_catalog   # noqa: E402
 from pc_wg10 import catalog as wg10_catalog   # noqa: E402
 from pc_wg345 import catalog as wg345_catalog   # noqa: E402
+from pc_qs import catalog as qs_catalog   # noqa: E402
 import model_catalog as MC_            # noqa: E402
 
 ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored State": "L04", "R2D2": "L05", "R2D3": "M05",
@@ -60,6 +62,8 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "Meta-Gradient RL (A2C)": "P01", "RL² (PPO)": "P02", "SNAIL": "P03", "MAML": "P06", "Harlow Visual Fixation Task": "P10",
          "Curriculum Learning": "H19", "Hierarchical RL (Options)": "H20", "GCIL (Goal-Conditioned Imitation)": "H18", "POMCP": "L08",
          "EAIRL": "H10", "MAMBA": "P04", "MACAW": "P05",
+         "iLQR": "Q01", "DDP": "Q02", "MPPI": "Q03", "Neural ODE (Dynamics)": "S01", "HNN (Hamiltonian NN)": "S02",
+         "Deep Koopman": "S03", "Deep Kalman Filter": "S04", "VRNN": "S05",
          "MAACKTR": "N08", "Independent Q-Learning (MARL)": "N09", "VDN": "N10", "QMIX": "N11",
          "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
@@ -226,6 +230,15 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     # rl27: MountainCarContinuous 물리 변경 과제
     ("MAMBA", "MAMBA", META("mamba"), ["mccp"]),
     ("MACAW", "MACAW", META("macaw"), ["mccp"]),
+    # rl28: 새 트랙 Q (최적 제어, 계획만) · S (학습 동역학)
+    ("iLQR", "iLQR", dict(W6, family="optctl", mode="ilqr"), ["ip", "mcc"]),
+    ("DDP", "DDP", dict(W6, family="optctl", mode="ddp"), ["ip", "mcc"]),
+    ("MPPI", "MPPI", dict(W6, family="optctl", mode="mppi"), ["ip", "mcc", "hc"]),
+    ("Neural ODE (Dynamics)", "Neural_ODE", dict(W6, family="ldyn", method="node"), ["ip", "hc"]),
+    ("HNN (Hamiltonian NN)", "HNN", dict(W6, family="ldyn", method="hnn"), ["ip"]),
+    ("Deep Koopman", "Deep_Koopman", dict(W6, family="ldyn", method="koopman"), ["ip", "hc"]),
+    ("Deep Kalman Filter", "Deep_Kalman_Filter", dict(W6, family="ldyn", method="dkf"), ["ip", "hc"]),
+    ("VRNN", "VRNN", dict(W6, family="ldyn", method="vrnn"), ["ip", "hc"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -406,6 +419,22 @@ DREAMER_RHO = {"cp": 0.5, "hc": 0.0, "bo": 0.5}          # V2 혼합 가중치 �
 REPR_DATA = {"ae": dict(frames=8000), "mae": dict(frames=8000), "ijepa": dict(frames=8000),
              "tjepa": dict(frames=10_000, history=4, span=5), "ajepa": dict(frames=12_000, span=2),
              "mhjepa": dict(frames=15_000, horizon=8, span=9), "vjepa": dict(frames=16_000, clip=8, span=8)}
+_LS = [1.0, 0.5, 0.25, 0.1, 0.03]
+OPT_CFG = {   # Q 트랙: total_steps = 환경 step 예산 (계획만, 학습 없음)
+    ("ilqr", "ip"): dict(total_steps=20_000, horizon=30, iters=1, mu=1e-4, fd_eps=1e-5, line_search=_LS, Q=[1.0, 10.0, 0.1, 0.1],
+                         R=[1e-3], Qf=[10.0, 100.0, 1.0, 1.0], x_goal=[0.0, 0.0, 0.0, 0.0], shift_keep_last=True, random_episodes=20),
+    ("ilqr", "mcc"): dict(total_steps=20_000, horizon=120, iters=2, mu=1e-3, fd_eps=1e-5, line_search=_LS, Q=[1.0, 0.0], R=[0.01],
+                          Qf=[100.0, 0.0], x_goal=[0.5, 0.0], init_candidates=16, shift_keep_last=True, random_episodes=5),
+    ("mppi", "ip"): dict(total_steps=20_000, samples=64, horizon=25, sigma=0.3, temperature=0.1, shift_keep_last=False, random_episodes=20),
+    ("mppi", "mcc"): dict(total_steps=20_000, samples=64, horizon=60, sigma=1.0, temperature=1.0, shift_keep_last=False, random_episodes=5),
+    ("mppi", "hc"): dict(total_steps=12_000, samples=64, horizon=20, sigma=0.5, temperature=1.0, shift_keep_last=False, random_episodes=5),
+}
+OPT_CFG[("ddp", "ip")] = dict(OPT_CFG[("ilqr", "ip")])
+OPT_CFG[("ddp", "mcc")] = dict(OPT_CFG[("ilqr", "mcc")], total_steps=12_000)
+LDYN_BASE = dict(total_steps=20_000, data_steps=50_000, hidden=128, lr=1e-3, batch_size=64, context=8, horizon=16, stride=4,
+                 unroll=8, eval_every=1000, test_segments=256)
+LDYN_EXTRA = {"node": {}, "hnn": {}, "koopman": dict(latent=32, w_linear=1.0), "dkf": dict(latent=8), "vrnn": dict(latent=16)}
+LDYN_GAME = {"ip": dict(policy_noise=1.0), "hc": {}}
 LQR_EXTRA = dict(kl_step=0.1, prior_n0=10.0, local_width=0.1, eval_interval=5)   # K08: 예산 = 반복 수 I × 지평 T
 LQR_GAME = {"mcc": dict(horizon=300, total_steps=30_000),       # 규칙 정책은 약 100 step에 목표 도착
             "ip": dict(horizon=1000, total_steps=40_000)}       # episode 전체 (1000 step)
@@ -545,7 +574,7 @@ def is_success(terminated, reward):
 #@endif
 
 
-#@if family not in ("dyn", "mpc", "wmplan", "dreamer", "repr", "marl")
+#@if family not in ("dyn", "mpc", "wmplan", "dreamer", "repr", "marl", "optctl", "ldyn")
 class ObsEncoder(nn.Module):
 #@if game in ("fl", "fl8", "taxi")
     """이산 관측(칸 번호) → one-hot 벡터."""
@@ -577,7 +606,7 @@ class ObsEncoder(nn.Module):
 
 def to_t(x, device, dtype=torch.float32):
     return torch.as_tensor(np.asarray(x), dtype=dtype, device=device)
-#@if family in ("dyn", "repr")
+#@if family in ("dyn", "repr", "ldyn")
 
 
 def finish(out_dir, summary):
@@ -1970,7 +1999,13 @@ def preprocess(text, feat, pc_text):
 
 
 def make_cfg(family, game, feat):
-    c = dict(CFG[(family, game)]) if family not in ("dist", "meta") else {}
+    c = dict(CFG[(family, game)]) if family not in ("dist", "meta", "optctl", "ldyn") else {}
+    if family == "optctl":
+        c = dict(OPT_CFG[(feat["mode"], game)])
+    if family == "ldyn":
+        c = {**LDYN_BASE, **LDYN_EXTRA[feat["method"]], **LDYN_GAME[game]}
+        if feat["method"] == "dkf" and game == "hc":
+            c["latent"] = 16
     if family == "meta":
         c = dict(META_MODE[feat["mode"]])
         if feat["mode"] == "metagrad" and game == "fl":
@@ -2028,7 +2063,7 @@ def make_cfg(family, game, feat):
                      info_constraint=0.5, beta_step=1e-3)
         if feat.get("adv") == "eairl":
             c.update(lambda_info=0.1)
-    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl", "dist", "meta"):
+    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl", "dist", "meta", "optctl", "ldyn"):
         if family == "bcil" and feat["method"] == "dagger":
             c["total_steps"] = 10
     elif family == "rdqn":
@@ -2128,6 +2163,10 @@ def build(num, title, stem, feat, game, cat):
                   "gcil": B12.GCIL, "pomcp": B12.POMCP, "mamba": B12.MAMBA, "macaw": B12.MACAW}[m])
     elif family == "dist":
         body += {"ac": B11.DIST_AC, "value": B11.DIST_VALUE, "ngu": B11.NGU, "muzero": B11.MUZERO}[feat["kind"]]
+    elif family == "optctl":
+        body += BQS.OPTCTL
+    elif family == "ldyn":
+        body += BQS.LDYN
     elif family == "marl":
         body += {"value": B7.MA_VALUE, "onp": B7.MA_ONP, "offc": B7.MA_OFFC}[feat["kind"]]
     else:
@@ -2157,6 +2196,21 @@ def build(num, title, stem, feat, game, cat):
                             "시드는 첫 reset에만 준다. 반환 = episode 동안 모든 에이전트 보상의 합 (팀 반환).\n"
                             "           기준값이 없어 학습 곡선(처음 10% 대비 최종 평균)으로만 판정한다.")
         head = head.replace("결과: runs/", "예산 --steps = 결합 환경 step 수 (episode = 25 step), 결과: runs/")
+    if family == "optctl":
+        head = head.replace("규칙     : 학습 목표에는 terminated만 종료로 쓰고 시간 절단(truncated)은 bootstrap한다.\n"
+                            "           시드는 첫 reset에만 준다. 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.",
+                            "규칙     : 학습하지 않는 계획(최적 제어). 동역학 모형 = 시뮬레이터 사본 (MuJoCo MjData 복사, MountainCarContinuous는\n"
+                            "           같은 식의 numpy 구현). 매 step 다시 계획하고 첫 행동만 쓴다 (receding horizon). 시드는 첫 reset에만 준다.\n"
+                            "           판정(학습 확인) = normalized = 100 × (평균 반환 − 무작위) / (reward_threshold − 무작위) >= 50.")
+        head = head.replace("결과: runs/", "예산 --steps = 환경 step 수, 결과: runs/")
+    if family == "ldyn":
+        head = head.replace("규칙     : 학습 목표에는 terminated만 종료로 쓰고 시간 절단(truncated)은 bootstrap한다.\n"
+                            "           시드는 첫 reset에만 준다. 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.",
+                            "규칙     : 보상을 쓰지 않는 동역학 학습. 자료 = " + ("잡음 섞인 규칙 정책" if game == "ip" else "무작위 행동")
+                            + "의 episode, 마지막 10% episode는 시험 자료.\n"
+                            "           판정(학습 확인) = 시험 구간의 H step 개루프 예측 오차(정규화 MSE)가 학습 전의 절반 이하이고\n"
+                            "           '변화 없음'(마지막 관측 유지) 기준선보다 낮음.")
+        head = head.replace("결과: runs/", "예산 --steps = gradient step 수, 결과: runs/")
     if game == "bo":
         head = head.replace("규칙     :", "환경     : ALE Breakout, legacy와 같은 전처리 (frame skip 4, 84 × 84 RGB, 목숨을 잃어도 계속, reset 뒤 FIRE)\n규칙     :")
     code = re.sub(r"\n{4,}", "\n\n\n", head + code) + "\n"
@@ -2164,7 +2218,8 @@ def build(num, title, stem, feat, game, cat):
 
 
 def main():
-    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog(), **wg07_catalog(), **wg11_catalog(), **wg12_catalog()}
+    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog(), **wg07_catalog(), **wg11_catalog(), **wg12_catalog(),
+           **qs_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)
