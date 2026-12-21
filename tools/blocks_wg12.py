@@ -901,3 +901,351 @@ def train(seed, total_steps, out_dir, device, name):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)
 '''
+
+# ====================================================================== MountainCarContinuous 물리 변경 과제 (MAMBA, MACAW)
+MCC_TASKS = '''
+
+# ======================================================================
+# 과제 분포 (의사코드 밖): MountainCarContinuous, 엔진 힘 power ~ U[power_min, power_max] (기본 0.0015)
+# ======================================================================
+def make_task(power):
+    env = gym.make("MountainCarContinuous-v0")
+    env.unwrapped.power = float(power)
+    return env
+
+
+def rule_action(s):
+    """데이터·기준선용 규칙 정책: 속도 방향으로 최대 가속."""
+    return np.array([1.0 if float(s[1]) > 0 else -1.0], dtype=np.float32)
+'''
+
+MACAW = MCC_TASKS + '''
+
+
+def collect(power, n_episodes, seed, sigma, gamma):
+    """과제 하나의 고정 데이터셋: 무작위·규칙·잡음 규칙 episode 1/3씩. 반환: (s, a, G) 배열, 종류별 평균 반환."""
+    env = make_task(power)
+    env.action_space.seed(seed)
+    rng = np.random.default_rng(seed)
+    S, A, G, rets = [], [], [], {0: [], 1: [], 2: []}
+    for k in range(n_episodes):
+        kind = k % 3
+        s, _ = env.reset(seed=seed + k)
+        ss, aa, rr = [], [], []
+        while True:
+            a = env.action_space.sample() if kind == 0 else rule_action(s)
+            if kind == 2:
+                a = np.clip(a + sigma * rng.standard_normal(1), -1, 1).astype(np.float32)
+            s2, r, terminated, truncated, _ = env.step(a)
+            ss.append(s)
+            aa.append(a)
+            rr.append(float(r))
+            s = s2
+            if terminated or truncated:
+                break
+        g, gs = 0.0, []
+        for r in reversed(rr):                                # 몬테카를로 반환 (episode 끝까지)
+            g = r + gamma * g
+            gs.insert(0, g)
+        S += ss
+        A += aa
+        G += gs
+        rets[kind].append(sum(rr))
+    env.close()
+    return (np.asarray(S, np.float32), np.asarray(A, np.float32).reshape(-1, 1), np.asarray(G, np.float32),
+            {k: float(np.mean(v)) for k, v in rets.items()})
+
+
+def mlp_init(sizes, device):
+    ps = []
+    for i, o in zip(sizes[:-1], sizes[1:]):
+        ps += [nn.Parameter(torch.randn(i, o, device=device) * np.sqrt(2.0 / i)), nn.Parameter(torch.zeros(o, device=device))]
+    return ps
+
+
+def mlp_f(ps, x):
+    for k in range(0, len(ps) - 2, 2):
+        x = F.relu(x @ ps[k] + ps[k + 1])
+    return x @ ps[-2] + ps[-1]
+
+
+# ======================================================================
+# train(): 의사코드 순서 (예산 --steps = 메타 경사 step 수)
+# ======================================================================
+def train(seed, total_steps, out_dir, device, name):
+    cfg = dict(CFG)
+    quick = total_steps <= 5000
+    if quick:
+        cfg.update(train_tasks=2, data_episodes=3, eval_every=500, test_support_episodes=3)
+    seed_everything(seed)
+    rng = np.random.default_rng(seed)
+    device = pick_device(device)
+    rec = Recorder(out_dir, name, seed)
+    T = lambda x: torch.as_tensor(np.asarray(x), dtype=torch.float32, device=device)
+    H, gamma = cfg["hidden"], cfg["gamma"]
+
+    # [PC:data] fixed offline datasets of the training tasks
+    powers = rng.uniform(cfg["power_min"], cfg["power_max"], cfg["train_tasks"])
+    data = []
+    for i, p in enumerate(powers):
+        S, A, G, _ = collect(p, cfg["data_episodes"], seed * 1000 + i, cfg["noise_sigma"], gamma)
+        data.append((T(S), T(A), T(G)))
+    g_scale = float(np.mean([d[2].abs().mean().item() for d in data])) + 1e-6       # 반환 척도 (가치 학습 안정화)
+    print(f"[data] tasks={len(data)} transitions={sum(len(d[2]) for d in data)} powers={np.round(powers, 5).tolist()}", flush=True)
+    # [PC:input] value V_φ, policy π_θ with an advantage head
+    sn = torch.tensor([[1 / 1.2, 1 / 0.07]], device=device)                           # 관측 정규화 (위치, 속도 범위)
+    phi = mlp_init([2, H, H, 1], device)
+    theta = mlp_init([2, H, H, 2], device)                                            # 평균, log 표준편차
+    adv_head = mlp_init([3, H, 1], device)
+    opt = optim.Adam(phi + theta + adv_head, lr=cfg["meta_lr"])
+    # [PC:params] parameters
+    a_v, a_p, temp, wmax, lam_adv = cfg["inner_lr_v"], cfg["inner_lr_pi"], cfg["temperature"], cfg["w_max"], cfg["adv_weight"]
+
+    def v_loss(ph, s, g):
+        return ((mlp_f(ph, s * sn).squeeze(-1) - g / g_scale) ** 2).mean()
+
+    def logp(th, s, a):
+        out = mlp_f(th, s * sn)
+        mean, log_std = torch.tanh(out[:, :1]), out[:, 1:].clamp(-4, 1)
+        return torch.distributions.Normal(mean, log_std.exp()).log_prob(a).sum(-1)
+
+    def awr_loss(th, ph, s, a, g):
+        with torch.no_grad():
+            adv = g / g_scale - mlp_f(ph, s * sn).squeeze(-1)
+            w = torch.exp(adv / temp).clamp(max=wmax)
+        return -(w * logp(th, s, a)).mean(), adv
+
+    def adapt(s, a, g, steps, create_graph):
+        """MACAW 내부 갱신: 가치 먼저, 그다음 정책 (AWR + advantage 회귀 머리)."""
+        ph, th, ah = phi, theta, adv_head
+        for _ in range(steps):
+            gv = torch.autograd.grad(v_loss(ph, s, g), ph, create_graph=create_graph)
+            ph = [p - a_v * q for p, q in zip(ph, gv)]
+            lp, adv = awr_loss(th, ph, s, a, g)
+            la = ((mlp_f(ah, torch.cat([s * sn, a], -1)).squeeze(-1) - adv) ** 2).mean()
+            gp = torch.autograd.grad(lp + lam_adv * la, th + ah, create_graph=create_graph)
+            th = [p - a_p * q for p, q in zip(th, gp[:len(th)])]
+            ah = [p - a_p * q for p, q in zip(ah, gp[len(th):])]
+        return ph, th
+
+    def evaluate(step):
+        """새 과제: 그 과제의 작은 오프라인 데이터로 적응한 뒤 환경에서 평가 (기록되는 반환)."""
+        p = float(rng.uniform(cfg["power_min"], cfg["power_max"]))
+        S, A, G, kind_ret = collect(p, cfg["test_support_episodes"], int(rng.integers(1 << 30)), cfg["noise_sigma"], gamma)
+        ph, th = adapt(T(S), T(A), T(G), cfg["test_inner_steps"], False)
+        env = make_task(p)
+        for k in range(cfg["eval_episodes"]):
+            s, _ = env.reset(seed=int(rng.integers(1 << 30)))
+            ret, length = 0.0, 0
+            while True:
+                with torch.no_grad():
+                    a = torch.tanh(mlp_f(th, T(s).unsqueeze(0) * sn)[0, :1]).cpu().numpy()
+                s, r, terminated, truncated, _ = env.step(a)
+                ret += float(r)
+                length += 1
+                if terminated or truncated:
+                    break
+            rec.episode(step, ret, length, is_success(terminated, r))
+        env.close()
+        return kind_ret
+
+    t0, base = time.time(), []
+    # [PC:loop] meta-gradient steps
+    for k in range(1, total_steps + 1):
+        meta = 0.0
+        # [PC:tasks] meta-batch of training tasks
+        for i in rng.choice(len(data), cfg["meta_batch"], replace=len(data) < cfg["meta_batch"]):
+            S, A, G = data[i]
+            sup = torch.as_tensor(rng.integers(0, len(G), cfg["batch_size"]), device=device)
+            qry = torch.as_tensor(rng.integers(0, len(G), cfg["batch_size"]), device=device)
+            # [PC:inner] inner adaptation on the support batch
+            ph, th = adapt(S[sup], A[sup], G[sup], 1, True)
+            # [PC:outer] outer losses on the query batch with the adapted parameters
+            meta = meta + v_loss(ph, S[qry], G[qry]) + awr_loss(th, ph, S[qry], A[qry], G[qry])[0]
+        # [PC:meta_update] meta-update
+        opt.zero_grad()
+        (meta / cfg["meta_batch"]).backward()
+        nn.utils.clip_grad_norm_(phi + theta + adv_head, 10.0)
+        opt.step()
+        # [PC:if_eval] adaptation test on a new task
+        if k % cfg["eval_every"] == 0 or k == total_steps:
+            base.append(evaluate(k))
+            print(f"[macaw] step={k} meta_loss={float(meta.detach()) / cfg['meta_batch']:.4f} "
+                  f"eval_ma={np.mean(rec.returns[-20:]):.2f} ({time.time() - t0:.0f}s)", flush=True)
+    rnd, rule = float(np.mean([b[0] for b in base])), float(np.mean([b[1] for b in base]))
+    final = float(np.mean(rec.returns[-20:]))
+    extra = dict(random_return=round(rnd, 3), rule_return=round(rule, 3), offline_return=round(final, 3),
+                 normalized=round(100 * (final - rnd) / (rule - rnd), 2) if rule != rnd else None)
+    print(f"[offline] " + ", ".join(f"{a}={b}" for a, b in extra.items()), flush=True)
+    rec.close()
+    path = os.path.join(out_dir, "summary.json")
+    with open(path, encoding="utf-8") as f:
+        summary = json.load(f)
+    summary.update(extra)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
+'''
+
+MAMBA = MCC_TASKS + '''
+
+
+def mlp(i, o, h):
+    return nn.Sequential(nn.Linear(i, h), nn.ELU(), nn.Linear(h, h), nn.ELU(), nn.Linear(h, o))
+
+
+class Belief(nn.Module):
+    """과제 belief: GRU가 (s, a, r, s') 전이를 읽어 b를 갱신 (VariBAD식 결정적 encoder)."""
+
+    def __init__(self, b_dim, hidden):
+        super().__init__()
+        self.inp = nn.Sequential(nn.Linear(6, hidden), nn.ELU())
+        self.gru = nn.GRUCell(hidden, b_dim)
+
+    def forward(self, b, tr):
+        return self.gru(self.inp(tr), b)
+
+
+# ======================================================================
+# train(): 의사코드 순서
+# ======================================================================
+def train(seed, total_steps, out_dir, device, name):
+    cfg = dict(CFG)
+    quick = total_steps <= 5000
+    if quick:
+        cfg.update(prefill=600, train_every=20, batch_size=8, seg_len=16, horizon=5)
+    seed_everything(seed)
+    rng = np.random.default_rng(seed)
+    device = pick_device(device)
+    rec = Recorder(out_dir, name, seed)
+    import copy
+    T = lambda x: torch.as_tensor(np.asarray(x), dtype=torch.float32, device=device)
+    sn = torch.tensor([1 / 1.2, 1 / 0.07], device=device)
+    Hd, Bd = cfg["hidden"], cfg["belief_dim"]
+
+    # [PC:input] belief encoder, belief-conditioned world model, actor, critic
+    enc = Belief(Bd, Hd).to(device)
+    model = mlp(2 + 1 + Bd, 2 + 2, Hd).to(device)                     # → Δs (정규화), r̂, 종료 logit
+    actor = mlp(2 + Bd, 2, Hd).to(device)                             # → 평균, log 표준편차
+    critic = mlp(2 + Bd, 1, Hd).to(device)
+    critic_t = copy.deepcopy(critic)
+    opt_m = optim.Adam(list(enc.parameters()) + list(model.parameters()), lr=cfg["lr_model"])
+    opt_a, opt_c = optim.Adam(actor.parameters(), lr=cfg["lr_actor"]), optim.Adam(critic.parameters(), lr=cfg["lr_critic"])
+    # [PC:params] parameters
+    Hz, gamma, lam = cfg["horizon"], cfg["gamma"], cfg["lambda_"]
+    trials = deque(maxlen=cfg["buffer_trials"])                      # trial마다 (s, a, r, s2, term, b_before) 목록
+
+    def step_model(s, a, b):
+        out = model(torch.cat([s * sn, a, b], -1))
+        return s + out[..., :2] / sn, out[..., 2], out[..., 3]
+
+    def act(s, b, explore):
+        out = actor(torch.cat([s * sn, b], -1))
+        mean, std = out[..., :1], out[..., 1:].clamp(-4, 1).exp()
+        u = mean + std * torch.randn_like(mean) if explore else mean
+        return torch.tanh(u)
+
+    def run_trial(step, explore=True):
+        """과제 하나(새 power)에서 episode 여러 개, belief는 trial 안에서 유지."""
+        p = float(rng.uniform(cfg["power_min"], cfg["power_max"]))
+        env = make_task(p)
+        b = torch.zeros(1, Bd, device=device)
+        tr = []
+        for e in range(cfg["episodes_per_trial"]):
+            s, _ = env.reset(seed=int(rng.integers(1 << 30)))
+            ret, length = 0.0, 0
+            while True:
+                with torch.no_grad():
+                    a = act(T(s).unsqueeze(0), b, explore)[0].cpu().numpy() if step >= cfg["prefill"] else env.action_space.sample()
+                s2, r, terminated, truncated, _ = env.step(a)
+                tr.append((s, a, float(r), s2, float(terminated), b[0].cpu().numpy()))
+                with torch.no_grad():
+                    b = enc(b, T(np.concatenate([np.asarray(s) * sn.cpu().numpy(), a, [r / 100.0],
+                                                 np.asarray(s2) * sn.cpu().numpy()])).unsqueeze(0))
+                step += 1
+                ret += float(r)
+                length += 1
+                s = s2
+                if step % cfg["train_every"] == 0 and len(trials) > 0 and step > cfg["prefill"]:
+                    train_once()
+                if terminated or truncated:
+                    break
+            rec.episode(step, ret, length, is_success(terminated, r))
+        env.close()
+        trials.append(tr)
+        return step
+
+    def sample_segments():
+        """trial에서 길이 L 구간들, 시작 belief는 저장값 (stored state)."""
+        out = [[] for _ in range(6)]
+        L = cfg["seg_len"]
+        for _ in range(cfg["batch_size"]):
+            tr = trials[int(rng.integers(len(trials)))]
+            st = int(rng.integers(0, max(1, len(tr) - L)))
+            seg = tr[st:st + L]
+            while len(seg) < L:
+                seg = seg + seg[-1:]
+            for k in range(6):
+                out[k].append([x[k] for x in seg])
+        return [T(np.asarray(o, dtype=np.float32)) for o in out]
+
+    def train_once():
+        S, A, R, S2, TE, B0 = sample_segments()                      # (B, L, ...)
+        A = A.reshape(*A.shape[:2], 1)
+        # 의사코드 model: world model + belief on real segments
+        b, bs = B0[:, 0], []
+        for t in range(S.shape[1]):
+            bs.append(b)
+            b = enc(b, torch.cat([S[:, t] * sn, A[:, t], R[:, t:t + 1] / 100.0, S2[:, t] * sn], -1))
+        Bs = torch.stack(bs, 1)
+        out = model(torch.cat([S * sn, A, Bs], -1))
+        loss_m = F.mse_loss(out[..., :2], (S2 - S) * sn) + F.mse_loss(out[..., 2], R / 100.0) + \\
+            F.binary_cross_entropy_with_logits(out[..., 3], TE)
+        opt_m.zero_grad()
+        loss_m.backward()
+        opt_m.step()
+        # 의사코드 imagine: imagination from real states with their beliefs
+        s, bb = S.reshape(-1, 2), Bs.detach().reshape(-1, Bd)
+        lats, rews, conts = [torch.cat([s * sn, bb], -1)], [], []
+        for _ in range(Hz):
+            a = act(s, bb, True)
+            s, r, d = step_model(s, a, bb)
+            lats.append(torch.cat([s * sn, bb], -1))
+            rews.append(r * 100.0)
+            conts.append(1 - torch.sigmoid(d))
+        X = torch.stack(lats, 1)
+        Rw, Cn = torch.stack(rews, 1), torch.stack(conts, 1)
+        with torch.no_grad():
+            V = critic_t(X).squeeze(-1)
+        # 의사코드 returns: lambda-returns
+        G, last = torch.zeros_like(Rw), V[:, -1]
+        for t in reversed(range(Hz)):
+            last = Rw[:, t] + gamma * Cn[:, t] * ((1 - lam) * V[:, t + 1] + lam * last)
+            G[:, t] = last
+        # 의사코드 critic: critic
+        loss_c = F.mse_loss(critic(X[:, :-1].detach()).squeeze(-1), G.detach())
+        opt_c.zero_grad()
+        loss_c.backward()
+        opt_c.step()
+        # 의사코드 actor: actor (backpropagation through the model)
+        loss_a = -G.mean() / cfg["return_scale"]
+        opt_a.zero_grad()
+        loss_a.backward()
+        opt_a.step()
+        with torch.no_grad():
+            for pt, p in zip(critic_t.parameters(), critic.parameters()):
+                pt.mul_(1 - cfg["tau"]).add_(cfg["tau"] * p)
+
+    step = 0
+    # [PC:loop] trials on new tasks
+    while step < total_steps:
+        # [PC:trial] one trial on a new task (belief kept across its episodes); every U steps (train_once):
+        # [PC:model] world model and belief
+        # [PC:imagine] imagination
+        # [PC:returns] lambda-returns
+        # [PC:critic] critic
+        # [PC:actor] actor
+        step = run_trial(step)
+        if len(rec.returns) % 10 == 0:
+            print(f"[mamba] step={step} trials={len(trials)} ma20={np.mean(rec.returns[-20:]):.2f}", flush=True)
+    rec.close()
+'''

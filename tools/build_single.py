@@ -59,7 +59,7 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "Agent57": "M09", "MuZero": "M08",
          "Meta-Gradient RL (A2C)": "P01", "RL² (PPO)": "P02", "SNAIL": "P03", "MAML": "P06", "Harlow Visual Fixation Task": "P10",
          "Curriculum Learning": "H19", "Hierarchical RL (Options)": "H20", "GCIL (Goal-Conditioned Imitation)": "H18", "POMCP": "L08",
-         "EAIRL": "H10",
+         "EAIRL": "H10", "MAMBA": "P04", "MACAW": "P05",
          "MAACKTR": "N08", "Independent Q-Learning (MARL)": "N09", "VDN": "N10", "QMIX": "N11",
          "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
@@ -85,6 +85,7 @@ GAMES = {
     "flr": ("FrozenLakeRandomMaps", "FrozenLake-v1", {"is_slippery": False}),
     "harlow": ("Harlow", "Harlow", {}),
     "pogrid": ("HiddenGoalGrid", "HiddenGoalGrid", {}),
+    "mccp": ("MountainCarContinuousPower", "MountainCarContinuous-v0", {}),
 }
 
 V = dict(family="value", replay=True, target=True, double=False, per=False, dueling=False,
@@ -222,6 +223,9 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("GCIL (Goal-Conditioned Imitation)", "GCIL", META("gcil"), ["fl"]),
     ("POMCP", "POMCP", META("pomcp"), ["pogrid"]),
     ("EAIRL", "EAIRL", dict(O, mode="ppo", adv="eairl", bc=True), ["mcc"]),
+    # rl27: MountainCarContinuous 물리 변경 과제
+    ("MAMBA", "MAMBA", META("mamba"), ["mccp"]),
+    ("MACAW", "MACAW", META("macaw"), ["mccp"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -370,6 +374,12 @@ META_MODE = {
                     temperature=1.0, eps=0.1),
     "gcil": dict(total_steps=100_000, hidden=64, lr=1e-3, eps=0.2, buffer_size=100_000, demo_goals=3, updates_per_episode=4,
                  batch_size=64, max_len=30),
+    "mamba": dict(total_steps=300_000, hidden=128, belief_dim=8, lr_model=1e-3, lr_actor=1e-4, lr_critic=3e-4, horizon=15,
+                  gamma=0.99, lambda_=0.95, seg_len=32, batch_size=32, train_every=10, prefill=5000, buffer_trials=200,
+                  episodes_per_trial=2, return_scale=10.0, tau=0.02, power_min=0.0009, power_max=0.0021),
+    "macaw": dict(total_steps=24_000, hidden=128, gamma=0.99, train_tasks=8, data_episodes=9, noise_sigma=0.5, meta_batch=4,
+                  batch_size=256, meta_lr=3e-4, inner_lr_v=0.05, inner_lr_pi=0.01, temperature=1.0, w_max=20.0, adv_weight=0.1,
+                  eval_every=1000, eval_episodes=3, test_support_episodes=6, test_inner_steps=20, power_min=0.0009, power_max=0.0021),
     "pomcp": dict(total_steps=1500, simulations=200, ucb_c=10.0, particles=200, max_depth=30, gamma=0.95, p_obs=0.85),
 }
 DIST_MODE["agent57"] = dict(DIST_MODE["ngu"], bandit_window=90, bandit_eps=0.5, bandit_bonus=1.0)
@@ -2115,7 +2125,7 @@ def build(num, title, stem, feat, game, cat):
         m = feat["mode"]
         body += (B12.META_SEQ if m in ("rl2", "snail", "harlow") else
                  {"maml": B12.MAML, "metagrad": B12.METAGRAD, "curric": B12.CURRIC, "options": B12.OPTIONS,
-                  "gcil": B12.GCIL, "pomcp": B12.POMCP}[m])
+                  "gcil": B12.GCIL, "pomcp": B12.POMCP, "mamba": B12.MAMBA, "macaw": B12.MACAW}[m])
     elif family == "dist":
         body += {"ac": B11.DIST_AC, "value": B11.DIST_VALUE, "ngu": B11.NGU, "muzero": B11.MUZERO}[feat["kind"]]
     elif family == "marl":

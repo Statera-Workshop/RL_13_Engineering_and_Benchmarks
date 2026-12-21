@@ -101,6 +101,39 @@ POMCP = [
 ]
 
 
+MCC_TASKS = "task distribution: MountainCarContinuous with engine power ~ U[0.0009, 0.0021] (default 0.0015)"
+
+MACAW = [
+    R("data", 0, "D_i ← fixed offline dataset of each training task i (random, rule and noisy-rule episodes, one third each);",
+      "Monte-Carlo returns G;  " + MCC_TASKS),
+    R("input", 0, "Input  : value V_φ(s), Gaussian policy π_θ(a | s) with an advantage-regression head A_θ(s, a)"),
+    P("params", 0, "Parameters : inner step sizes α_V, α_π, AWR temperature T and weight cap, advantage-head weight λ, meta-batch M, meta learning rate β"),
+    P("loop", 0, "for k = 1, K do   (meta-gradient steps; no environment interaction for learning)"),
+    P("tasks", 1, "for each of M training tasks: support batch B_s and query batch B_q from D_i"),
+    R("inner", 2, "φ' = φ − α_V ∇ (V_φ(s) − G)²;  θ' = θ − α_π ∇ [−w log π_θ(a | s) + λ (A_θ(s, a) − (G − V_φ'(s)))²],",
+      "w = min(exp((G − V_φ'(s)) / T), w_max)   (on B_s)"),
+    R("outer", 2, "L_i = (V_φ'(s) − G)² − w log π_θ'(a | s)   (on B_q, gradients through the inner step)"),
+    P("meta_update", 1, "(φ, θ) ← (φ, θ) − β ∇ Σ_i L_i"),
+    P("if_eval", 1, "every N steps: new task, adapt on a small offline dataset of it, run the adapted policy (recorded returns)"),
+    END,
+]
+
+MAMBA = [
+    R("input", 0, "Input  : task belief b (GRU over the transitions of the current trial), world model (Δs, r̂, ĉ) = f(s, a, b),",
+      "actor π(a | s, b), critic V(s, b) with a target;  " + MCC_TASKS),
+    P("params", 0, "Parameters : episodes per trial, imagination horizon H, γ, λ, segment length L, batch, train every U steps"),
+    P("loop", 0, "while the step budget remains do"),
+    R("trial", 1, "Sample a task; run its episodes with a ~ π(· | s, b), updating b after every transition (b is not reset between the episodes);",
+      "store the trial with the belief before each step; every U steps train on segments of stored trials:"),
+    R("model", 2, "re-run b over a segment from its stored start, fit f(s, a, b) to (Δs, r, d) and the GRU through it"),
+    P("imagine", 2, "Imagine H steps from the segment's (s, b) with f and π (b fixed during imagination)"),
+    P("returns", 2, "λ-returns with r̂, ĉ and the target critic"),
+    P("critic", 2, "Critic: regress V(s, b) on the λ-returns"),
+    P("actor", 2, "Actor: maximize the λ-returns by backpropagation through f (Dreamer V1 style)"),
+    END,
+]
+
+
 def catalog():
     return {
         "Meta-Gradient RL (A2C)": (META_GRAD, "A2C", "γ 같은 메타 파라미터를 경사로 조정"),
@@ -112,4 +145,6 @@ def catalog():
         "Hierarchical RL (Options)": (OPTIONS, "-", "상위 정책이 하위 정책(option)을 고름 (Option-Critic)"),
         "GCIL (Goal-Conditioned Imitation)": (GCIL, "BC (Behavioral Cloning)", "목표를 입력으로 받는 모방 + hindsight 재라벨"),
         "POMCP": (POMCP, "MuZero", "belief state(입자) MCTS 계획"),
+        "MAMBA": (MAMBA, "RL² (PPO) + Dreamer V1", "과제 belief를 조건으로 하는 세계 모델 + 상상 속 actor-critic"),
+        "MACAW": (MACAW, "CRR", "오프라인 메타 RL: advantage 가중 회귀를 MAML 방식으로"),
     }

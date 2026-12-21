@@ -160,8 +160,14 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "positions shuffled); the return is the number of correct choices.",
              "- MAML records the returns after one adaptation step; the curriculum records greedy evaluation episodes on 8 × 8 random maps only. "
              "The meta-gradient A2C learns the discount γ = σ(η). Option-Critic is tabular on FrozenLake 8 × 8.",
-             "- Not implemented: SPIRAL and SiMPL (marked optional, need other environments), Pearl (a library, not an algorithm), "
-             "MAMBA and MACAW (planned for a later release)."] if repo_id == "WG-RL-12" else []),
+             "- MAMBA and MACAW use MountainCarContinuous with the engine power drawn per task from [0.0009, 0.0021] (default 0.0015). "
+             "MAMBA: a GRU task belief, a belief-conditioned world model and an actor-critic trained in imagination (simplified from the "
+             "Dreamer-based original); a trial is 2 episodes. MACAW: offline meta-RL, MAML with advantage-weighted regression on fixed "
+             "datasets per task (learned per-parameter step sizes of the original are not used); `--steps` counts meta-gradient steps, "
+             "the recorded returns are adaptation tests on new tasks, and the judgment uses the normalized score against the random "
+             "and rule policies of the test tasks.",
+             "- Not implemented: SPIRAL and SiMPL (marked optional, need other environments), Pearl (a library, not an algorithm)."]
+            if repo_id == "WG-RL-12" else []),
           "",
           "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
     for m in models:
