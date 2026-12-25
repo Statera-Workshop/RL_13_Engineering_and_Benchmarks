@@ -146,7 +146,13 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "noisy rule policy (InvertedPendulum) or random actions (HalfCheetah), the last 10% of the episodes are held out, `--steps` counts "
              "gradient steps, and the learning check requires the held-out 16-step open-loop prediction error (normalized MSE, after 8 context "
              "states) to halve and to beat the no-change baseline. HNN uses the generalized velocities in place of canonical momenta "
-             "and adds learned damping and an input map (port-Hamiltonian form)."] if repo_id == "WG-RL-06" else []),
+             "and adds learned damping and an input map (port-Hamiltonian form).",
+             "- W11–W16 (World Models, PETS, MBPO, PILCO, TD-MPC, TD-MPC2) count environment steps in `--steps`. "
+             "World Models: V and M are trained on random rollouts and the linear controller C is evolved by CMA-ES with real-environment "
+             "returns (no training inside the dream); on CartPole V is an MLP VAE of the 4-dimensional state. "
+             "PETS uses the known reward and termination functions, as in the paper. MBPO uses a learned reward and the known "
+             "termination. PILCO propagates sampled particles through the GP instead of the analytic moment matching. "
+             "On CartPole, PETS and TD-MPC plan a continuous a in [-1, 1] and send a > 0 as action 1."] if repo_id == "WG-RL-06" else []),
           *(["- Optimal control (Q01–Q03: iLQR, DDP, MPPI) plans and does not learn: the dynamics model is a copy of the simulator "
              "(a separate MuJoCo `MjData`, or the same equations in numpy for MountainCarContinuous), derivatives are finite differences, "
              "and the plan is recomputed every step (receding horizon). `--steps` counts environment steps; the learning check uses "

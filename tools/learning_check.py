@@ -81,7 +81,7 @@ def cmd_collect(a):
             init, final = d["initial_loss"], d["final_loss"]
             spread, base = d.get("latent_std"), d.get("baseline_loss")
             learned = final <= 0.5 * init and (spread is None or spread >= 0.05) and (base is None or final < base)
-            basis = (f"test loss {init:.4g} -> {final:.4g}" + ("" if base is None else f" (mean-image {base:.4g})")
+            basis = (f"test loss {init:.4g} -> {final:.4g}" + ("" if base is None else f" ({'no-change' if 'horizon' in d else 'mean-image'} {base:.4g})")
                      + ("" if spread is None else f", latent_std {spread}"))
         elif norm is not None:
             learned = norm >= 50
