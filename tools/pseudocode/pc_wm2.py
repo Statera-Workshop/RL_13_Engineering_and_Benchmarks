@@ -78,6 +78,33 @@ def _tdmpc(v2):
     ]
 
 
+IRIS = [
+    R("input", 0, "Input  : discrete autoencoder (VQ: 64 × 64 frame → 16 tokens), Transformer world model over",
+      "         [z_0, a_0, z_1, a_1, …] (next tokens, reward sign, done), actor-critic on token embeddings"),
+    P("params", 0, "Parameters : warm-up steps, train every N steps, batch, imagination horizon H, context C"),
+    P("loop", 0, "for each environment step do"),
+    P("collect", 1, "Act with the actor (random during warm-up); store (o, a, r, done)"),
+    P("train_tok", 1, "every N steps: autoencoder update: reconstruction + codebook + commitment"),
+    R("train_wm", 1, "Transformer update: cross-entropy of the next frame tokens + reward sign + BCE(done)"),
+    R("imagine", 1, "From C real frames: for h = 1 … H: a ~ π; sample the 16 tokens of the next frame one by one; read r̂, d̂"),
+    P("train_ac", 1, "Actor-critic: λ-returns on the imagined trajectory; REINFORCE with value baseline + entropy; value regression"),
+    P("end", 0, "end for"),
+]
+
+DIAMOND = [
+    R("input", 0, "Input  : diffusion world model D(x_σ; σ, C past frames, actions) with EDM preconditioning (small U-Net),",
+      "         reward/termination model, actor-critic on the last C frames"),
+    P("params", 0, "Parameters : warm-up steps, train every N steps, batch, imagination horizon H, denoising steps"),
+    P("loop", 0, "for each environment step do"),
+    P("collect", 1, "Act with the actor (random during warm-up); store (o, a, r, done)"),
+    R("train_den", 1, "every N steps: denoiser update: σ ~ logN(−0.4, 1.2²), weighted ‖D(x + σε) − x‖² (EDM)"),
+    P("train_rew", 1, "Reward-sign / termination model update"),
+    R("imagine", 1, "From C real frames: for h = 1 … H: a ~ π; next frame by Euler sampling of D (few steps); r̂, d̂"),
+    P("train_ac", 1, "Actor-critic: λ-returns on the imagined trajectory; REINFORCE with value baseline + entropy; value regression"),
+    P("end", 0, "end for"),
+]
+
+
 def catalog():
     return {
         "World Models": (WORLD_MODELS, "Latent Representation (AE)", "V(VAE) + M(MDN-RNN) + C(선형 제어기, CMA-ES로 진화)"),
@@ -86,4 +113,6 @@ def catalog():
         "PILCO": (PILCO, "Dynamics Model (1-step)", "Gaussian process 동역학 + 입자 전파로 기대 비용의 정책 경사 (원 논문은 moment matching)"),
         "TD-MPC": (_tdmpc(False), "PlaNet", "잠재 TOLD 모델 + TD 학습 가치 + 잠재 MPPI 계획"),
         "TD-MPC2": (_tdmpc(True), "TD-MPC", "SimNorm 잠재, 이산 회귀(two-hot) 보상·가치, Q 5개, 최대 엔트로피 정책"),
+        "IRIS": (IRIS, "Dreamer V3", "이산 autoencoder 토큰 + Transformer 세계 모델 + 상상 행동자-비평자"),
+        "DIAMOND": (DIAMOND, "Dreamer V3", "픽셀 확산(EDM) 세계 모델 + 상상 행동자-비평자"),
     }

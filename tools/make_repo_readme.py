@@ -78,7 +78,8 @@ def results_table(repo: Path):
         fm = mean([float(r["final_mean"]) for r in rs if r["final_mean"]])
         other = []
         for k in ("final_avg_reward", "final_pct_optimal", "final_rmse", "greedy_success_rate", "V_start", "plan_length",
-                  "normalized", "bc_normalized", "bc_return", "rule_return"):
+                  "normalized", "bc_normalized", "bc_return", "rule_return", "initial_loss", "final_loss", "baseline_loss",
+                  "latent_std"):
             v = mean([float(r[k]) for r in rs if r.get(k)])
             if v is not None:
                 other.append(f"{k} {v:.4g}")
@@ -152,7 +153,11 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "returns (no training inside the dream); on CartPole V is an MLP VAE of the 4-dimensional state. "
              "PETS uses the known reward and termination functions, as in the paper. MBPO uses a learned reward and the known "
              "termination. PILCO propagates sampled particles through the GP instead of the analytic moment matching. "
-             "On CartPole, PETS and TD-MPC plan a continuous a in [-1, 1] and send a > 0 as action 1."] if repo_id == "WG-RL-06" else []),
+             "On CartPole, PETS and TD-MPC plan a continuous a in [-1, 1] and send a > 0 as action 1.",
+             "- IRIS and DIAMOND follow the Atari-100k setting at 64 × 64 (100k environment steps, 200-step episodes as in the other "
+             "Breakout files). Simplifications: IRIS has a small VQ autoencoder without the perceptual loss and an actor-critic on token "
+             "embeddings instead of the CNN-LSTM on reconstructed frames; DIAMOND has a small U-Net denoiser and CNN (not CNN-LSTM) "
+             "reward/termination and actor-critic networks."] if repo_id == "WG-RL-06" else []),
           *(["- Optimal control (Q01–Q03: iLQR, DDP, MPPI) plans and does not learn: the dynamics model is a copy of the simulator "
              "(a separate MuJoCo `MjData`, or the same equations in numpy for MountainCarContinuous), derivatives are finite differences, "
              "and the plan is recomputed every step (receding horizon). `--steps` counts environment steps; the learning check uses "

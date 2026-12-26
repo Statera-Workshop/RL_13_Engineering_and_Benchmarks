@@ -11,6 +11,8 @@ from pathlib import Path
 KEYS = ["solved", "solved_episode", "final_mean", "final_std", "eval_last", "greedy_success_rate", "final_rmse", "V_start",
         "final_avg_reward", "final_pct_optimal", "plan_length", "evaluated", "sweeps", "wall_sec"]
 OFFLINE_KEYS = ["random_return", "rule_return", "data_return", "offline_return", "bc_return", "normalized", "bc_normalized"]
+# 표현·동역학 학습(손실 판정)과 계획(정규화 판정)의 열 (rl30에서 추가: 그 전에는 summary.csv에 비어 있었음)
+OFFLINE_KEYS += ["initial_loss", "final_loss", "baseline_loss", "latent_std", "reference"]
 
 
 def main():
@@ -34,7 +36,7 @@ def main():
             shutil.copy2(png, dst)
     out = repo / "results" / "summary.csv" if report else repo / "runs" / f"_tuning_s{a.seeds}.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
-    extra = [k for k in OFFLINE_KEYS if any(r[k] != "" for r in rows)]     # 오프라인 저장소에만 있는 열
+    extra = [k for k in OFFLINE_KEYS if any(r[k] != "" for r in rows)]     # 해당 저장소에 값이 있는 열만
     with open(out, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, ["name", "seed"] + KEYS + extra, extrasaction="ignore")
         w.writeheader()

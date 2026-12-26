@@ -67,6 +67,7 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "iLQR": "Q01", "DDP": "Q02", "MPPI": "Q03", "Neural ODE (Dynamics)": "S01", "HNN (Hamiltonian NN)": "S02",
          "Deep Koopman": "S03", "Deep Kalman Filter": "S04", "VRNN": "S05",
          "World Models": "W11", "PETS": "W12", "MBPO": "W13", "PILCO": "W14", "TD-MPC": "W15", "TD-MPC2": "W16",
+         "IRIS": "W17", "DIAMOND": "W18",
          "MAACKTR": "N08", "Independent Q-Learning (MARL)": "N09", "VDN": "N10", "QMIX": "N11",
          "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
@@ -249,6 +250,9 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("PILCO", "PILCO", dict(W6, family="wm2", model="pilco"), ["ip", "mcc"]),
     ("TD-MPC", "TD_MPC", dict(W6, family="wm2", model="tdmpc", version=1), ["cp", "hc"]),
     ("TD-MPC2", "TD_MPC2", dict(W6, family="wm2", model="tdmpc", version=2), ["hc"]),
+    # rl30: Breakout 64 × 64, Atari-100k 방식 (환경 step 100k)
+    ("IRIS", "IRIS", dict(W6, family="wm2", model="iris"), ["bo"]),
+    ("DIAMOND", "DIAMOND", dict(W6, family="wm2", model="diamond"), ["bo"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -474,6 +478,11 @@ TD2_EXTRA = dict(latent=128, hidden=256, lr=3e-4, bins=101, num_q=5, entropy_coe
 WM2_CFG[("tdmpc", "cp")] = dict(TD_BASE, total_steps=30_000, seed_steps=1000, std_decay_steps=10_000)
 WM2_CFG[("tdmpc", "hc")] = dict(TD_BASE, total_steps=200_000, seed_steps=5000, std_decay_steps=50_000)
 WM2_CFG[("tdmpc2", "hc")] = dict(TD_BASE, **TD2_EXTRA, total_steps=200_000, seed_steps=5000, std_decay_steps=50_000)
+_ATARI = dict(total_steps=100_000, max_episode_steps=200, warmup=5000, train_every=8, batch_size=32, imagine=10, hidden=512,
+              lr_ac=1e-4, lr_wm=1e-4, gamma=0.99, lam=0.95, entropy=0.001)
+WM2_CFG[("iris", "bo")] = dict(_ATARI, codebook=512, code_dim=64, embed=128, heads=4, layers=4, max_frames=20, wm_seq=8, context=4,
+                               temperature=1.0, lr_tok=1e-4)
+WM2_CFG[("diamond", "bo")] = dict(_ATARI, context=4, channels=64, denoise_steps=3)
 LQR_EXTRA = dict(kl_step=0.1, prior_n0=10.0, local_width=0.1, eval_interval=5)   # K08: 예산 = 반복 수 I × 지평 T
 LQR_GAME = {"mcc": dict(horizon=300, total_steps=30_000),       # 규칙 정책은 약 100 step에 목표 도착
             "ip": dict(horizon=1000, total_steps=40_000)}       # episode 전체 (1000 step)
@@ -2205,7 +2214,8 @@ def build(num, title, stem, feat, game, cat):
     elif family == "dist":
         body += {"ac": B11.DIST_AC, "value": B11.DIST_VALUE, "ngu": B11.NGU, "muzero": B11.MUZERO}[feat["kind"]]
     elif family == "wm2":
-        body += {"worldmodels": BW2.WORLDMODELS, "pets": BW2.PETS, "mbpo": BW2.MBPO, "pilco": BW2.PILCO, "tdmpc": BW2.TDMPC}[feat["model"]]
+        body += {"worldmodels": BW2.WORLDMODELS, "pets": BW2.PETS, "mbpo": BW2.MBPO, "pilco": BW2.PILCO, "tdmpc": BW2.TDMPC,
+                 "iris": BW2.IRIS, "diamond": BW2.DIAMOND}[feat["model"]]
     elif family == "optctl":
         body += BQS.OPTCTL
     elif family == "ldyn":

@@ -1029,3 +1029,432 @@ def train(seed, total_steps, out_dir, device, name):
     env.close()
     rec.close()
 '''
+
+# ====================================================================== W17 IRIS, W18 DIAMOND (Breakout, 64 × 64, Atari-100k 방식)
+ATARI_COMMON = BO_UTILS + '''
+import cv2
+
+
+def small(o):
+    """84 × 84 RGB → 64 × 64 (두 논문의 해상도), uint8 그대로 보관."""
+    return cv2.resize(o, (64, 64), interpolation=cv2.INTER_AREA)
+
+
+def to_x(frames, device):
+    """uint8 (…, 64, 64, 3) → float (…, 3, 64, 64) in [−1, 1]."""
+    return (torch.as_tensor(np.asarray(frames), device=device).float() / 127.5 - 1.0).movedim(-1, -3)
+
+
+class EpisodeStore:
+    """실제 경험: episode별 프레임 (T+1), 행동·보상 부호·종료 (T)."""
+
+    def __init__(self):
+        self.eps = []
+
+    def start(self, o):
+        self.eps.append(dict(o=[o], a=[], r=[], d=[]))
+
+    def add(self, a, r, d, o2):
+        e = self.eps[-1]
+        e["a"].append(a); e["r"].append(r); e["d"].append(d); e["o"].append(o2)
+
+    def sample(self, B, L, rng):
+        """길이 L 구간 B개: 프레임 (B, L + 1, 64, 64, 3) (마지막 = 다음 프레임), 행동·보상·종료 (B, L)."""
+        ok = [e for e in self.eps if len(e["a"]) >= L]
+        O, A, R, D = [], [], [], []
+        for k in rng.integers(0, len(ok), B):
+            e = ok[k]
+            s = int(rng.integers(0, len(e["a"]) - L + 1))
+            O.append(np.stack(e["o"][s:s + L + 1])); A.append(e["a"][s:s + L]); R.append(e["r"][s:s + L]); D.append(e["d"][s:s + L])
+        return np.stack(O), np.asarray(A), np.asarray(R, np.float32), np.asarray(D, np.float32)
+
+
+def lambda_returns(r, c, v, gamma, lam):
+    """R_t = r_t + γ c_t ((1 − λ) v_{t+1} + λ R_{t+1}),  R_H = v_H.  r, c: (B, H), v: (B, H + 1)."""
+    R = [v[:, -1]]
+    for t in reversed(range(r.shape[1])):
+        R.append(r[:, t] + gamma * c[:, t] * ((1 - lam) * v[:, t + 1] + lam * R[-1]))
+    return torch.stack(R[::-1][:-1], 1)
+
+
+def ac_update(logits, values, acts, rew, cont, opt, cfg):
+    """상상 궤적의 REINFORCE + 가치 기준선 + 엔트로피 (IRIS·DIAMOND 공통, 이산 행동)."""
+    ret = lambda_returns(rew, cont, values.detach(), cfg["gamma"], cfg["lam"])
+    logp = torch.distributions.Categorical(logits=logits[:, :-1]).log_prob(acts)
+    ent = torch.distributions.Categorical(logits=logits[:, :-1]).entropy()
+    mask = torch.cumprod(torch.cat([torch.ones_like(cont[:, :1]), cont[:, :-1]], 1), 1)   # 상상 속 종료 뒤는 0
+    adv = (ret - values[:, :-1]).detach()
+    loss = (mask * (-(adv * logp) - cfg["entropy"] * ent + 0.5 * (values[:, :-1] - ret) ** 2)).mean()
+    opt.zero_grad()
+    loss.backward()
+    nn.utils.clip_grad_norm_(opt.param_groups[0]["params"], 10.0)
+    opt.step()
+    return float(loss)
+'''
+
+IRIS = ATARI_COMMON + '''
+
+class Tokenizer(nn.Module):
+    """이산 autoencoder (VQ-VAE): 64 × 64 → 4 × 4 = 16 토큰, codebook V개 (straight-through)."""
+
+    def __init__(self, V, d):
+        super().__init__()
+        self.enc = nn.Sequential(nn.Conv2d(3, 32, 4, 2, 1), nn.ELU(), nn.Conv2d(32, 64, 4, 2, 1), nn.ELU(),
+                                 nn.Conv2d(64, 128, 4, 2, 1), nn.ELU(), nn.Conv2d(128, d, 4, 2, 1))
+        self.dec = nn.Sequential(nn.ConvTranspose2d(d, 128, 4, 2, 1), nn.ELU(), nn.ConvTranspose2d(128, 64, 4, 2, 1), nn.ELU(),
+                                 nn.ConvTranspose2d(64, 32, 4, 2, 1), nn.ELU(), nn.ConvTranspose2d(32, 3, 4, 2, 1))
+        self.code = nn.Embedding(V, d)
+        nn.init.uniform_(self.code.weight, -1.0 / V, 1.0 / V)
+
+    def encode(self, x):
+        """x (N, 3, 64, 64) → 토큰 (N, 16), 양자화 전 z (N, 16, d)."""
+        z = self.enc(x).flatten(2).transpose(1, 2)
+        dist = (z.pow(2).sum(-1, keepdim=True) - 2 * z @ self.code.weight.T + self.code.weight.pow(2).sum(-1))
+        return dist.argmin(-1), z
+
+    def decode(self, tok):
+        q = self.code(tok)                                         # (N, 16, d)
+        return torch.tanh(self.dec(q.transpose(1, 2).reshape(len(tok), -1, 4, 4)))
+
+    def loss(self, x):
+        tok, z = self.encode(x)
+        q = self.code(tok)
+        q_st = z + (q - z).detach()
+        xr = torch.tanh(self.dec(q_st.transpose(1, 2).reshape(len(x), -1, 4, 4)))
+        return F.mse_loss(xr, x) + F.mse_loss(q, z.detach()) + 0.25 * F.mse_loss(z, q.detach())
+
+
+class WorldGPT(nn.Module):
+    """Transformer 세계 모델: [z_0(16), a_0, z_1(16), a_1, …] 토큰열, causal attention.
+    다음 관측 토큰(교차 엔트로피), 행동 토큰 위치에서 보상 부호(3 class)·종료(BCE)."""
+
+    def __init__(self, V, n_act, cfg):
+        super().__init__()
+        d, self.K = cfg["embed"], 16
+        self.tok, self.act = nn.Embedding(V, d), nn.Embedding(n_act, d)
+        self.pos = nn.Embedding(cfg["max_frames"] * (self.K + 1), d)
+        layer = nn.TransformerEncoderLayer(d, cfg["heads"], 4 * d, dropout=0.1, batch_first=True, norm_first=True)
+        self.tf = nn.TransformerEncoder(layer, cfg["layers"])
+        self.ln = nn.LayerNorm(d)
+        self.head_obs, self.head_r, self.head_d = nn.Linear(d, V), nn.Linear(d, 3), nn.Linear(d, 1)
+
+    def embed(self, tok, act):
+        """tok (B, T, 16), act (B, T') with T' = T or T − 1 → (B, L, d) 순서 z_0, a_0, z_1, …"""
+        B, T, _ = tok.shape
+        parts = []
+        for t in range(T):
+            parts.append(self.tok(tok[:, t]))
+            if t < act.shape[1]:
+                parts.append(self.act(act[:, t:t + 1]))
+        x = torch.cat(parts, 1)
+        return x + self.pos(torch.arange(x.shape[1], device=x.device))
+
+    def forward(self, tok, act):
+        x = self.embed(tok, act)
+        L = x.shape[1]
+        mask = torch.triu(torch.full((L, L), float("-inf"), device=x.device), 1)
+        return self.ln(self.tf(x, mask=mask))
+
+    def loss(self, tok, act, rew, done):
+        """tok (B, T, 16), act·rew·done (B, T): 프레임 t+1의 토큰은 위치 (a_t, z_{t+1,0..14})에서 예측."""
+        B, T, K = tok.shape
+        h = self(tok, act).view(B, T, K + 1, -1)
+        pred = torch.cat([h[:, :-1, K:], h[:, 1:, :K - 1]], 2)      # 앞 프레임의 행동 위치 + 현재 프레임 토큰 0..14
+        l_obs = F.cross_entropy(self.head_obs(pred).flatten(0, 2), tok[:, 1:].flatten())
+        ha = h[:, :, K]
+        l_r = F.cross_entropy(self.head_r(ha).flatten(0, 1), (torch.sign(rew) + 1).long().flatten())
+        l_d = F.binary_cross_entropy_with_logits(self.head_d(ha).squeeze(-1), done)
+        return l_obs + l_r + l_d
+
+
+class ActorCritic(nn.Module):
+    """토큰 임베딩(현재·직전 프레임 2 × 16 × d)을 펴서 MLP (원 논문은 복원 영상의 CNN-LSTM; 단순화)."""
+
+    def __init__(self, d, n_act, h):
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(2 * 16 * d, h), nn.ELU(), nn.Linear(h, h), nn.ELU())
+        self.pi, self.v = nn.Linear(h, n_act), nn.Linear(h, 1)
+
+    def forward(self, q_prev, q_now):
+        f = self.net(torch.cat([q_prev.flatten(1), q_now.flatten(1)], -1))
+        return self.pi(f), self.v(f).squeeze(-1)
+
+
+@torch.no_grad()
+def imagine(tokz, gpt, ac, O, A, cfg, device):
+    """실제 C 프레임 문맥에서 H step 상상: 정책이 행동, GPT가 다음 프레임 토큰 16개를 하나씩 표본."""
+    B, C = O.shape[:2]
+    tok = tokz.encode(to_x(O, device).flatten(0, 1))[0].view(B, C, 16)
+    act = torch.as_tensor(A[:, :C - 1], device=device)
+    toks, acts, rews, dones = [tok[:, -2], tok[:, -1]], [], [], []
+    for h in range(cfg["imagine"]):
+        logits, _ = ac(tokz.code(toks[-2]).detach(), tokz.code(toks[-1]).detach())
+        a = torch.distributions.Categorical(logits=logits).sample()
+        act = torch.cat([act, a[:, None]], 1)
+        new = []
+        for k in range(16):
+            seq_tok = tok if not new else torch.cat([tok, F.pad(torch.stack(new, 1), (0, 16 - len(new)))[:, None]], 1)
+            hstate = gpt(seq_tok, act)
+            pos = tok.shape[1] * 17 - 1 + len(new)                 # 마지막 행동 위치 + 이미 만든 토큰 수
+            if k == 0:
+                ra = hstate[:, pos]
+                rews.append(gpt.head_r(ra).argmax(-1).float() - 1)
+                dones.append(torch.sigmoid(gpt.head_d(ra)).squeeze(-1))
+            nxt = torch.distributions.Categorical(logits=gpt.head_obs(hstate[:, pos]) / cfg["temperature"]).sample()
+            new.append(nxt)
+        tok = torch.cat([tok, torch.stack(new, 1)[:, None]], 1)
+        toks.append(tok[:, -1])
+        acts.append(a)
+        if tok.shape[1] >= cfg["max_frames"]:                      # 위치 임베딩 한도: 가장 오래된 프레임을 버린다
+            tok, act = tok[:, 1:], act[:, 1:]
+    return toks, torch.stack(acts, 1), torch.stack(rews, 1), torch.stack(dones, 1)
+
+
+def train(seed, total_steps, out_dir, device, name):
+    cfg = dict(CFG)
+    seed_everything(seed)
+    device = pick_device(device)
+    rng = np.random.default_rng(seed)
+    if total_steps <= 2600:                                       # 스모크 축소
+        cfg.update(warmup=300, train_every=128, batch_size=4, imagine=2, wm_seq=4, context=3, layers=1)
+    env = make_env()
+    env.action_space.seed(seed)
+    rec = Recorder(out_dir, name, seed)
+    n_act = int(env.action_space.n)
+    # [PC:input] discrete autoencoder, Transformer world model, actor-critic
+    tokz = Tokenizer(cfg["codebook"], cfg["code_dim"]).to(device)
+    gpt = WorldGPT(cfg["codebook"], n_act, cfg).to(device)
+    ac = ActorCritic(cfg["code_dim"], n_act, cfg["hidden"]).to(device)
+    o_tok, o_wm, o_ac = (optim.Adam(m.parameters(), lr=cfg[k]) for m, k in ((tokz, "lr_tok"), (gpt, "lr_wm"), (ac, "lr_ac")))
+    # [PC:params] parameters
+    store = EpisodeStore()
+    o = small(reset_env(env, seed))
+    store.start(o)
+    prev = o
+    ret, length, t0, losses = 0.0, 0, time.time(), (0.0, 0.0, 0.0)
+    # [PC:loop] environment steps
+    for step in range(1, total_steps + 1):
+        # [PC:collect] act in the real environment (random during warm-up)
+        if step <= cfg["warmup"]:
+            a = int(env.action_space.sample())
+        else:
+            with torch.no_grad():
+                t2 = tokz.encode(to_x(np.stack([prev, o]), device))[0]
+                logits, _ = ac(tokz.code(t2[:1]), tokz.code(t2[1:]))
+                a = int(torch.distributions.Categorical(logits=logits).sample())
+        o2, r, terminated, truncated, _ = env.step(a)
+        o2 = small(o2)
+        store.add(a, float(r), float(terminated), o2)
+        prev, o = o, o2
+        ret, length = ret + float(r), length + 1
+        if terminated or truncated:
+            rec.episode(step, ret, length, is_success(terminated, r))
+            print(f"[{name}] episode {len(rec.returns)} return={ret:.1f} step={step} losses(tok/wm/ac)={losses[0]:.3f}/{losses[1]:.3f}/{losses[2]:.3f} ({time.time() - t0:.0f}s)", flush=True)
+            o = small(reset_env(env))
+            store.start(o)
+            prev, ret, length = o, 0.0, 0
+        if step < cfg["warmup"] or step % cfg["train_every"]:
+            continue
+        # [PC:train_tok] tokenizer update on real frames
+        Ob = store.sample(cfg["batch_size"], 1, rng)[0]
+        l1 = tokz.loss(to_x(Ob[:, 0], device))
+        o_tok.zero_grad(); l1.backward(); o_tok.step()
+        # [PC:train_wm] world-model update on token sequences
+        Ob, Ab, Rb, Db = store.sample(cfg["batch_size"], cfg["wm_seq"], rng)
+        with torch.no_grad():
+            tk = tokz.encode(to_x(Ob[:, :cfg["wm_seq"]], device).flatten(0, 1))[0].view(len(Ob), cfg["wm_seq"], 16)
+        l2 = gpt.loss(tk, torch.as_tensor(Ab, device=device), torch.as_tensor(Rb, device=device), torch.as_tensor(Db, device=device))
+        o_wm.zero_grad(); l2.backward(); nn.utils.clip_grad_norm_(gpt.parameters(), 10.0); o_wm.step()
+        # [PC:imagine] imagined rollouts from real contexts
+        Ob, Ab, _, _ = store.sample(cfg["batch_size"], cfg["context"], rng)
+        toks, acts, rews, dones = imagine(tokz, gpt, ac, Ob[:, :cfg["context"]], Ab, cfg, device)
+        # [PC:train_ac] actor-critic update on the imagined trajectories (λ-returns)
+        qs = [tokz.code(t).detach() for t in toks]
+        out = [ac(qs[i], qs[i + 1]) for i in range(len(qs) - 1)]
+        logits = torch.stack([x[0] for x in out], 1)
+        values = torch.stack([x[1] for x in out], 1)
+        l3 = ac_update(logits, values, acts, rews, 1 - dones, o_ac, cfg)
+        losses = (float(l1), float(l2), l3)
+    env.close()
+    rec.close()
+'''
+
+DIAMOND = ATARI_COMMON + '''
+
+class Denoiser(nn.Module):
+    """EDM 전처리 D(x_σ; σ, 문맥) = c_skip x_σ + c_out F(c_in x_σ, c_noise, 문맥).
+    F = 작은 U-Net: 입력 = 노이즈 낀 다음 프레임 + 앞 C 프레임 (채널로 붙임), 조건 = σ 임베딩 + 행동 C개 임베딩."""
+
+    def __init__(self, C, n_act, ch):
+        super().__init__()
+        self.C, self.sd = C, 0.5
+        self.emb_a = nn.Embedding(n_act, ch)
+        self.emb_s = nn.Sequential(nn.Linear(16, ch), nn.SiLU(), nn.Linear(ch, ch))
+        self.inp = nn.Conv2d(3 * (C + 1), ch, 3, 1, 1)
+        self.d1 = nn.Sequential(nn.GroupNorm(8, ch), nn.SiLU(), nn.Conv2d(ch, 2 * ch, 4, 2, 1))
+        self.d2 = nn.Sequential(nn.GroupNorm(8, 2 * ch), nn.SiLU(), nn.Conv2d(2 * ch, 2 * ch, 4, 2, 1))
+        self.mid = nn.Sequential(nn.GroupNorm(8, 2 * ch), nn.SiLU(), nn.Conv2d(2 * ch, 2 * ch, 3, 1, 1))
+        self.u2 = nn.Sequential(nn.GroupNorm(8, 4 * ch), nn.SiLU(), nn.ConvTranspose2d(4 * ch, 2 * ch, 4, 2, 1))
+        self.u1 = nn.Sequential(nn.GroupNorm(8, 4 * ch), nn.SiLU(), nn.ConvTranspose2d(4 * ch, ch, 4, 2, 1))
+        self.out = nn.Sequential(nn.GroupNorm(8, 2 * ch), nn.SiLU(), nn.Conv2d(2 * ch, 3, 3, 1, 1))
+        self.film = nn.Linear(ch, 2 * ch + 2 * ch)
+        self.freqs = nn.Parameter(torch.randn(8), requires_grad=False)
+
+    def F_net(self, x, c_noise, ctx, acts):
+        f = torch.cat([torch.sin(c_noise[:, None] * self.freqs * 2 * np.pi), torch.cos(c_noise[:, None] * self.freqs * 2 * np.pi)], -1)
+        e = self.emb_s(f) + self.emb_a(acts).sum(1)
+        s1, s2 = self.film(e).split([2 * self.inp.out_channels, 2 * self.inp.out_channels], -1)
+        h0 = self.inp(torch.cat([x, ctx.flatten(1, 2)], 1)) + e[:, :, None, None]
+        h1 = self.d1(h0)
+        h1 = h1 * (1 + s1[:, :, None, None])
+        h2 = self.d2(h1)
+        m = self.mid(h2) * (1 + s2[:, :, None, None])
+        u2 = self.u2(torch.cat([m, h2], 1))
+        u1 = self.u1(torch.cat([u2, h1], 1))
+        return self.out(torch.cat([u1, h0], 1))
+
+    def forward(self, x_s, sigma, ctx, acts):
+        s = sigma[:, None, None, None]
+        c_skip = self.sd ** 2 / (s ** 2 + self.sd ** 2)
+        c_out = s * self.sd / (s ** 2 + self.sd ** 2).sqrt()
+        c_in = 1 / (s ** 2 + self.sd ** 2).sqrt()
+        return c_skip * x_s + c_out * self.F_net(c_in * x_s, sigma.log() / 4, ctx, acts)
+
+    def loss(self, x, ctx, acts):
+        sigma = torch.exp(-0.4 + 1.2 * torch.randn(len(x), device=x.device))
+        w = (sigma ** 2 + self.sd ** 2) / (sigma * self.sd) ** 2
+        d = self(x + sigma[:, None, None, None] * torch.randn_like(x), sigma, ctx, acts)
+        return (w[:, None, None, None] * (d - x) ** 2).mean()
+
+    @torch.no_grad()
+    def sample(self, ctx, acts, steps):
+        """Euler 표본 (Karras σ 일정, σ_max 5 → σ_min 0.002, ρ 7, steps번)."""
+        r = 7.0
+        ramp = torch.linspace(0, 1, steps, device=ctx.device)
+        sig = (5.0 ** (1 / r) + ramp * (0.002 ** (1 / r) - 5.0 ** (1 / r))) ** r
+        sig = torch.cat([sig, torch.zeros(1, device=ctx.device)])
+        x = torch.randn(len(ctx), 3, 64, 64, device=ctx.device) * sig[0]
+        for i in range(steps):
+            s = sig[i].expand(len(ctx))
+            d = (x - self(x, s, ctx, acts)) / sig[i]
+            x = x + d * (sig[i + 1] - sig[i])
+        return x.clamp(-1, 1)
+
+
+class FrameNet(nn.Module):
+    """프레임 묶음 (C × 3 채널) → 특징. 보상·종료 모형과 행동자-비평자가 같은 구조를 따로 쓴다."""
+
+    def __init__(self, C, out):
+        super().__init__()
+        self.net = nn.Sequential(nn.Conv2d(3 * C, 32, 4, 2, 1), nn.SiLU(), nn.Conv2d(32, 64, 4, 2, 1), nn.SiLU(),
+                                 nn.Conv2d(64, 64, 4, 2, 1), nn.SiLU(), nn.Flatten(), nn.Linear(64 * 8 * 8, out), nn.SiLU())
+
+    def forward(self, frames):
+        return self.net(frames.flatten(1, 2))
+
+
+class RewardEnd(nn.Module):
+    """보상 부호(3 class)·종료: 앞 C 프레임 + 다음 프레임과 행동 (원 논문은 CNN-LSTM; 단순화)."""
+
+    def __init__(self, C, n_act, h):
+        super().__init__()
+        self.f, self.a = FrameNet(C + 1, h), nn.Embedding(n_act, h)
+        self.r, self.d = nn.Linear(h, 3), nn.Linear(h, 1)
+
+    def forward(self, frames, a):
+        z = self.f(frames) + self.a(a)
+        return self.r(z), self.d(z).squeeze(-1)
+
+
+class ActorCritic(nn.Module):
+    """최근 C 프레임 → 정책·가치 (원 논문은 CNN-LSTM; 단순화)."""
+
+    def __init__(self, C, n_act, h):
+        super().__init__()
+        self.f = FrameNet(C, h)
+        self.pi, self.v = nn.Linear(h, n_act), nn.Linear(h, 1)
+
+    def forward(self, frames):
+        z = self.f(frames)
+        return self.pi(z), self.v(z).squeeze(-1)
+
+
+def train(seed, total_steps, out_dir, device, name):
+    cfg = dict(CFG)
+    seed_everything(seed)
+    device = pick_device(device)
+    rng = np.random.default_rng(seed)
+    if total_steps <= 2600:                                       # 스모크 축소
+        cfg.update(warmup=300, train_every=128, batch_size=4, imagine=2, denoise_steps=1, channels=16)
+    env = make_env()
+    env.action_space.seed(seed)
+    rec = Recorder(out_dir, name, seed)
+    n_act, C = int(env.action_space.n), cfg["context"]
+    # [PC:input] diffusion world model (denoiser), reward/termination model, actor-critic
+    den = Denoiser(C, n_act, cfg["channels"]).to(device)
+    rend = RewardEnd(C, n_act, cfg["hidden"]).to(device)
+    ac = ActorCritic(C, n_act, cfg["hidden"]).to(device)
+    o_den, o_re, o_ac = (optim.Adam(m.parameters(), lr=cfg[k]) for m, k in ((den, "lr_wm"), (rend, "lr_wm"), (ac, "lr_ac")))
+    # [PC:params] parameters
+    store = EpisodeStore()
+    o = small(reset_env(env, seed))
+    store.start(o)
+    hist = [o] * C
+    ret, length, t0, losses = 0.0, 0, time.time(), (0.0, 0.0, 0.0)
+    # [PC:loop] environment steps
+    for step in range(1, total_steps + 1):
+        # [PC:collect] act in the real environment (random during warm-up)
+        if step <= cfg["warmup"]:
+            a = int(env.action_space.sample())
+        else:
+            with torch.no_grad():
+                logits, _ = ac(to_x(np.stack(hist), device)[None])
+                a = int(torch.distributions.Categorical(logits=logits).sample())
+        o2, r, terminated, truncated, _ = env.step(a)
+        o2 = small(o2)
+        store.add(a, float(r), float(terminated), o2)
+        hist = hist[1:] + [o2]
+        ret, length = ret + float(r), length + 1
+        if terminated or truncated:
+            rec.episode(step, ret, length, is_success(terminated, r))
+            print(f"[{name}] episode {len(rec.returns)} return={ret:.1f} step={step} losses(den/rew/ac)={losses[0]:.3f}/{losses[1]:.3f}/{losses[2]:.3f} ({time.time() - t0:.0f}s)", flush=True)
+            o = small(reset_env(env))
+            store.start(o)
+            hist, ret, length = [o] * C, 0.0, 0
+        if step < cfg["warmup"] or step % cfg["train_every"]:
+            continue
+        Ob, Ab, Rb, Db = store.sample(cfg["batch_size"], C + 1, rng)
+        X = to_x(Ob, device)                                        # (B, C + 2, 3, 64, 64): 프레임 C+1개 + 다음
+        A_t = torch.as_tensor(Ab, device=device)
+        # [PC:train_den] denoiser update: next frame given C past frames and actions (EDM loss)
+        l1 = den.loss(X[:, C + 1], X[:, 1:C + 1], A_t[:, 1:C + 1])
+        o_den.zero_grad(); l1.backward(); nn.utils.clip_grad_norm_(den.parameters(), 10.0); o_den.step()
+        # [PC:train_rew] reward/termination model update
+        lr_, ld_ = rend(X[:, 1:C + 2], A_t[:, C])
+        l2 = F.cross_entropy(lr_, (torch.sign(torch.as_tensor(Rb[:, C], device=device)) + 1).long()) \\
+            + F.binary_cross_entropy_with_logits(ld_, torch.as_tensor(Db[:, C], device=device))
+        o_re.zero_grad(); l2.backward(); o_re.step()
+        # [PC:imagine] imagined rollouts: sample next frames with the denoiser
+        with torch.no_grad():
+            frames, acts_ctx = X[:, 1:C + 1], A_t[:, :C]            # 이동 뒤 a_1 … a_{C−1}, 새 행동
+            stacks, acts, rews, dones = [frames], [], [], []
+            for h in range(cfg["imagine"]):
+                logits, _ = ac(frames)
+                a = torch.distributions.Categorical(logits=logits).sample()
+                acts_ctx = torch.cat([acts_ctx[:, 1:], a[:, None]], 1)
+                nxt = den.sample(frames, acts_ctx, cfg["denoise_steps"])
+                rl, dl = rend(torch.cat([frames, nxt[:, None]], 1), a)
+                rews.append(rl.argmax(-1).float() - 1)
+                dones.append(torch.sigmoid(dl))
+                frames = torch.cat([frames[:, 1:], nxt[:, None]], 1)
+                stacks.append(frames)
+                acts.append(a)
+        # [PC:train_ac] actor-critic update on the imagined trajectories (λ-returns)
+        out = [ac(s) for s in stacks]
+        logits = torch.stack([x[0] for x in out], 1)
+        values = torch.stack([x[1] for x in out], 1)
+        l3 = ac_update(logits, values, torch.stack(acts, 1), torch.stack(rews, 1), 1 - torch.stack(dones, 1), o_ac, cfg)
+        losses = (float(l1), float(l2), l3)
+    env.close()
+    rec.close()
+'''
