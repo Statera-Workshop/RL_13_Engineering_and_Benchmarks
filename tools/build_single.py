@@ -27,6 +27,7 @@ import blocks_wg11 as B11               # noqa: E402
 import blocks_wg12 as B12               # noqa: E402
 import blocks_qs as BQS                 # noqa: E402
 import blocks_wm2 as BW2                # noqa: E402
+import blocks_extra as BEX              # noqa: E402
 from pc_wg12 import catalog as wg12_catalog   # noqa: E402
 from pc_wg11 import catalog as wg11_catalog   # noqa: E402
 from pc_wg07 import catalog as wg07_catalog   # noqa: E402
@@ -39,6 +40,7 @@ from pc_wg10 import catalog as wg10_catalog   # noqa: E402
 from pc_wg345 import catalog as wg345_catalog   # noqa: E402
 from pc_qs import catalog as qs_catalog   # noqa: E402
 from pc_wm2 import catalog as wm2_catalog   # noqa: E402
+from pc_extra import catalog as extra_catalog   # noqa: E402
 import model_catalog as MC_            # noqa: E402
 
 ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored State": "L04", "R2D2": "L05", "R2D3": "M05",
@@ -67,7 +69,8 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "iLQR": "Q01", "DDP": "Q02", "MPPI": "Q03", "Neural ODE (Dynamics)": "S01", "HNN (Hamiltonian NN)": "S02",
          "Deep Koopman": "S03", "Deep Kalman Filter": "S04", "VRNN": "S05",
          "World Models": "W11", "PETS": "W12", "MBPO": "W13", "PILCO": "W14", "TD-MPC": "W15", "TD-MPC2": "W16",
-         "IRIS": "W17", "DIAMOND": "W18",
+         "IRIS": "W17", "DIAMOND": "W18", "Trajectory Transformer": "L09", "Diffuser": "L10", "Decision Diffuser": "L11",
+         "Residual RL": "F21", "Online Policy Adaptation (RMA)": "P13",
          "MAACKTR": "N08", "Independent Q-Learning (MARL)": "N09", "VDN": "N10", "QMIX": "N11",
          "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
@@ -170,6 +173,10 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("PRDC", "PRDC", dict(OFF, method="prdc"), ["mcc", "hc"]),
     ("IQL (Implicit Q-Learning)", "IQL", dict(OFF, method="iql"), ["mcc", "hc"]),
     ("Decision Transformer", "Decision_Transformer", dict(OFF, method="dt"), ["mc", "mcc"]),
+    # rl31: 오프라인 sequence 계획 (같은 고정 데이터셋·평가)
+    ("Trajectory Transformer", "Trajectory_Transformer", dict(OFF, method="tt"), ["mcc", "hc"]),
+    ("Diffuser", "Diffuser", dict(OFF, method="diffuser"), ["mcc", "hc"]),
+    ("Decision Diffuser", "Decision_Diffuser", dict(OFF, method="dd"), ["mcc", "hc"]),
     # WG-RL-09 2차: 모델 기반 오프라인 (동역학 앙상블 + rollout + SAC 공통 핵심)
     ("COMBO", "COMBO", dict(OFF, method="combo"), ["mcc", "hc"]),
     ("MOBILE", "MOBILE", dict(OFF, method="mobile"), ["mcc", "hc"]),
@@ -253,6 +260,9 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     # rl30: Breakout 64 × 64, Atari-100k 방식 (환경 step 100k)
     ("IRIS", "IRIS", dict(W6, family="wm2", model="iris"), ["bo"]),
     ("DIAMOND", "DIAMOND", dict(W6, family="wm2", model="diamond"), ["bo"]),
+    # rl31: Residual RL (WG-RL-05), RMA (WG-RL-12)
+    ("Residual RL", "Residual_RL", dict(W6, family="resid"), ["ip", "hc"]),
+    ("Online Policy Adaptation (RMA)", "RMA", dict(W6, family="rma"), ["mccp"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -347,6 +357,12 @@ OFF_EXTRA = {
     "prdc": dict(lr_actor=3e-4, lr_critic=3e-4, beta=2.0, alpha_q=2.5, policy_delay=2, target_noise=0.2, target_noise_clip=0.5),
     "iql": dict(lr_actor=3e-4, lr_critic=3e-4, expectile=0.7, beta=3.0, w_max=100.0),
     "dt": dict(total_steps=30_000, batch_size=64, lr=1e-4, context=20, d_model=128, n_layer=3, n_head=1, return_scale=100.0),
+    "tt": dict(total_steps=30_000, batch_size=64, lr=3e-4, seq_len=8, bins=64, d_model=128, n_layer=4, n_head=4, beam=32,
+               plan_horizon=3, temperature=1.0, eval_interval=10_000, eval_episodes=1, eval_runs=10),
+    "diffuser": dict(total_steps=30_000, batch_size=64, lr=2e-4, plan_horizon=32, diffusion_steps=20, unet_base=32, candidates=16,
+                     guide_scale=0.1, eval_interval=10_000, eval_episodes=1, eval_runs=10),
+    "dd": dict(total_steps=30_000, batch_size=64, lr=2e-4, plan_horizon=32, diffusion_steps=20, unet_base=32, cond_dropout=0.25,
+               guidance_w=1.2, target_return=0.9, eval_interval=10_000, eval_episodes=1, eval_runs=10),
 }
 DT_TARGET = {"mc": -100.0, "mcc": 95.0}
 WM_BASE = dict(hidden=128, latent_dim=32, gru_dim=128, stoch_dim=32, embed_dim=128, min_std=0.1, free_nats=3.0, lr=3e-4,
@@ -483,6 +499,13 @@ _ATARI = dict(total_steps=100_000, max_episode_steps=200, warmup=5000, train_eve
 WM2_CFG[("iris", "bo")] = dict(_ATARI, codebook=512, code_dim=64, embed=128, heads=4, layers=4, max_frames=20, wm_seq=8, context=4,
                                temperature=1.0, lr_tok=1e-4)
 WM2_CFG[("diamond", "bo")] = dict(_ATARI, context=4, channels=64, denoise_steps=3)
+_SAC = dict(batch_size=256, hidden=256, lr=3e-4, gamma=0.99, tau=0.005, alpha0=0.1)
+EXTRA_CFG = {
+    ("resid", "ip"): dict(total_steps=50_000, warmup=2000, residual_scale=0.5, **_SAC),
+    ("resid", "hc"): dict(total_steps=200_000, warmup=5000, residual_scale=1.0, **_SAC),
+    ("rma", "mccp"): dict(total_steps=150_000, teacher_frac=0.7, warmup=5000, z_dim=8, history=30, adapt_epochs=20, test_tasks=10,
+                          power_min=0.0009, power_max=0.0021, **_SAC),
+}
 LQR_EXTRA = dict(kl_step=0.1, prior_n0=10.0, local_width=0.1, eval_interval=5)   # K08: 예산 = 반복 수 I × 지평 T
 LQR_GAME = {"mcc": dict(horizon=300, total_steps=30_000),       # 규칙 정책은 약 100 step에 목표 도착
             "ip": dict(horizon=1000, total_steps=40_000)}       # episode 전체 (1000 step)
@@ -534,7 +557,7 @@ Pseudocode — {title}   (◀ = 기준 알고리즘 대비 바뀐 줄, 들여쓰
 
 IMPORTS = '''
 import argparse
-#@if family in ("repr", "marl", "wm2")
+#@if family in ("repr", "marl", "wm2", "resid", "rma")
 import copy
 #@endif
 import csv
@@ -622,7 +645,7 @@ def is_success(terminated, reward):
 #@endif
 
 
-#@if family not in ("dyn", "mpc", "wmplan", "dreamer", "repr", "marl", "optctl", "ldyn", "wm2")
+#@if family not in ("dyn", "mpc", "wmplan", "dreamer", "repr", "marl", "optctl", "ldyn", "wm2", "resid", "rma")
 class ObsEncoder(nn.Module):
 #@if game in ("fl", "fl8", "taxi")
     """이산 관측(칸 번호) → one-hot 벡터."""
@@ -2047,7 +2070,9 @@ def preprocess(text, feat, pc_text):
 
 
 def make_cfg(family, game, feat):
-    c = dict(CFG[(family, game)]) if family not in ("dist", "meta", "optctl", "ldyn", "wm2") else {}
+    c = dict(CFG[(family, game)]) if family not in ("dist", "meta", "optctl", "ldyn", "wm2", "resid", "rma") else {}
+    if family in ("resid", "rma"):
+        c = dict(EXTRA_CFG[(family, game)])
     if family == "wm2":
         c = dict(WM2_CFG[("tdmpc2" if feat.get("version") == 2 else feat["model"], game)])
     if family == "optctl":
@@ -2113,7 +2138,7 @@ def make_cfg(family, game, feat):
                      info_constraint=0.5, beta_step=1e-3)
         if feat.get("adv") == "eairl":
             c.update(lambda_info=0.1)
-    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl", "dist", "meta", "optctl", "ldyn", "wm2"):
+    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl", "dist", "meta", "optctl", "ldyn", "wm2", "resid", "rma"):
         if family == "bcil" and feat["method"] == "dagger":
             c["total_steps"] = 10
     elif family == "rdqn":
@@ -2213,6 +2238,10 @@ def build(num, title, stem, feat, game, cat):
                   "gcil": B12.GCIL, "pomcp": B12.POMCP, "mamba": B12.MAMBA, "macaw": B12.MACAW}[m])
     elif family == "dist":
         body += {"ac": B11.DIST_AC, "value": B11.DIST_VALUE, "ngu": B11.NGU, "muzero": B11.MUZERO}[feat["kind"]]
+    elif family == "resid":
+        body += BEX.RESIDUAL
+    elif family == "rma":
+        body += BEX.RMA
     elif family == "wm2":
         body += {"worldmodels": BW2.WORLDMODELS, "pets": BW2.PETS, "mbpo": BW2.MBPO, "pilco": BW2.PILCO, "tdmpc": BW2.TDMPC,
                  "iris": BW2.IRIS, "diamond": BW2.DIAMOND}[feat["model"]]
@@ -2249,6 +2278,8 @@ def build(num, title, stem, feat, game, cat):
                             "시드는 첫 reset에만 준다. 반환 = episode 동안 모든 에이전트 보상의 합 (팀 반환).\n"
                             "           기준값이 없어 학습 곡선(처음 10% 대비 최종 평균)으로만 판정한다.")
         head = head.replace("결과: runs/", "예산 --steps = 결합 환경 step 수 (episode = 25 step), 결과: runs/")
+    if family in ("resid", "rma"):
+        head = head.replace("결과: runs/", "예산 --steps = 환경 step 수, 결과: runs/")
     if family == "wm2":
         head = head.replace("결과: runs/", "예산 --steps = 환경 step 수, 결과: runs/")
         if game == "cp" and feat["model"] in ("pets", "tdmpc"):
@@ -2276,7 +2307,7 @@ def build(num, title, stem, feat, game, cat):
 
 def main():
     cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog(), **wg07_catalog(), **wg11_catalog(), **wg12_catalog(),
-           **qs_catalog(), **wm2_catalog()}
+           **qs_catalog(), **wm2_catalog(), **extra_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)

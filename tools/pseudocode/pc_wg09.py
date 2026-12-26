@@ -167,6 +167,30 @@ DT = [
 ]
 
 
+# ---------------------------------------------------------------------- L09–L11 오프라인 sequence 계획 (rl31)
+def _seq(inp, params, loss):
+    return [DATA, P("input", 0, *inp), P("params", 0, params), G_LOOP,
+            P("seq_sample", 1, "Sample |B| trajectory segments from D (inside one episode)"), P("loss", 1, *loss),
+            EVAL, END_G, FINAL]
+
+
+TT = _seq(("Input  : per-dimension quantile tokenizer of (s, a, r, R) (R = discounted return-to-go), causal Transformer over the tokens",
+           "         planning: sampled beam of W candidates over H steps (actions sampled, r and R by expectation, next states sampled),",
+           "         score Σ γ^h r̂_h + γ^(H−1) R̂_H; execute the first action of the best candidate"),
+          "Parameters : α, |B|, sequence length, bins V, beam W, planning horizon H",
+          ("Update on the next-token cross-entropy over all dimensions",))
+DIFFUSER = _seq(("Input  : DDPM over segments τ = (s_t, a_t)_{t<H} with a temporal U-Net ε_θ, value J_φ(τ_k, k) of noisy segments",
+                 "         planning: K candidates, s_0 fixed by inpainting at every denoising step, guidance τ ← τ + η ∇_τ J;",
+                 "         execute the first action of the candidate with the highest J"),
+                "Parameters : α, |B|, horizon H, diffusion steps, candidates K, guidance scale η",
+                ("Update ε_θ on ‖ε_θ(τ_k, k) − ε‖² (s_0 excluded) and J_φ on the normalized discounted return-to-go",))
+DD = _seq(("Input  : DDPM over state segments (s_t)_{t<H} conditioned on the normalized return y (classifier-free guidance),",
+           "         inverse dynamics a_t = f_ψ(s_t, s_{t+1}); planning: sample with y = target, s_0 fixed, ε = ε_u + w (ε_y − ε_u),",
+           "         execute f_ψ(s_0, s_1)"),
+          "Parameters : α, |B|, horizon H, diffusion steps, condition dropout, guidance weight w, target y",
+          ("Update ε_θ on ‖ε_θ(s_k, k, y) − ε‖² (y dropped with probability p) and f_ψ on ‖f_ψ(s_t, s_{t+1}) − a_t‖²",))
+
+
 # ====================================================================== 2차: 모델 기반 오프라인 (K01-K08)
 MB_HEAD = [
     DATA,
@@ -278,6 +302,9 @@ def catalog():
         "PRDC": (PRDC, "TD3", "데이터셋 행동과의 거리 정규화(최근접 탐색)"),
         "IQL (Implicit Q-Learning)": (IQL, "SAC", "expectile 회귀로 데이터 안에서만 가치 학습"),
         "Decision Transformer": (DT, "-", "반환 조건부 sequence 모델링 (오프라인)"),
+        "Trajectory Transformer": (TT, "Decision Transformer", "(s, a, r, R) 차원별 토큰의 Transformer + beam 계획"),
+        "Diffuser": (DIFFUSER, "Decision Transformer", "궤적 확산 모델 + 가치 guidance 계획 (첫 상태 inpainting)"),
+        "Decision Diffuser": (DD, "Diffuser", "반환 조건부 상태 확산 (classifier-free) + 역동역학으로 행동"),
         "MOPO": (MOPO, "W01 + F12", "모델 불확실성을 보상에서 빼고 SAC"),
         "COMBO": (COMBO, "J03", "모델 rollout + CQL식 보수 정규화"),
         "MOBILE": (MOBILE, "K06", "모델 앙상블 간 Bellman 불일치를 벌점"),

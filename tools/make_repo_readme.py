@@ -188,8 +188,20 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "datasets per task (learned per-parameter step sizes of the original are not used); `--steps` counts meta-gradient steps, "
              "the recorded returns are adaptation tests on new tasks, and the judgment uses the normalized score against the random "
              "and rule policies of the test tasks.",
-             "- Not implemented: SPIRAL and SiMPL (marked optional, need other environments), Pearl (a library, not an algorithm)."]
+             "- RMA (P13, Online Policy Adaptation) uses the same task distribution: phase 1 trains SAC with the privileged engine "
+             "power through an encoder z = μ(e), phase 2 trains an adaptation module that estimates z from the last 30 (s, a) pairs; "
+             "the judgment uses the normalized score of the deployed policy on new test tasks. SAC replaces the PPO of the original.",
+             "- Not implemented: SPIRAL and SiMPL (marked optional, need other environments), Pearl (a library, not an algorithm); "
+             "the PEARL algorithm is listed separately (P11, planned)."]
             if repo_id == "WG-RL-12" else []),
+          *(["- Trajectory Transformer, Diffuser and Decision Diffuser (L09–L11) use the same fixed datasets, evaluation and normalized "
+             "score as the offline repository (random, rule and noisy-rule episodes). Simplifications: the Trajectory Transformer plans with "
+             "a sampled beam (actions sampled, reward and value tokens by expectation) from the current state only; Diffuser and Decision "
+             "Diffuser use a small temporal U-Net, 20 diffusion steps and a 32-step horizon, replanning every step."] if repo_id == "WG-RL-10" else []),
+          *(["- Residual RL (F21) adds a SAC residual to a deliberately imperfect base controller: InvertedPendulum uses 0.2 × the linear "
+             "rule gains (about 135 steps alone), HalfCheetah the sine gait of the offline datasets (about 1,450 alone, with the gait "
+             "phase given to the residual). The residual starts at mean 0 with a small std, and only the critics learn during the warm-up."]
+           if repo_id == "WG-RL-05" else []),
           "",
           "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
     for m in models:

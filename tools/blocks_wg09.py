@@ -278,6 +278,155 @@ class DecisionTransformer(nn.Module):
         out = self.head(h.reshape(B, K, 3, -1)[:, :, 1])
         return out if self.discrete else torch.tanh(out)
 #@endif
+#@if method in ("tt", "diffuser", "dd")
+
+
+def seq_index(eps, L):
+    """episode 안에서 길이 L인 구간의 시작 위치 (episode를 넘지 않음)."""
+    return np.concatenate([np.arange(st, st + ln - L + 1) for st, ln, _, _ in eps if ln >= L]).astype(np.int64)
+
+
+def discounted_rtg(rew, eps, gamma):
+    """할인 반환-to-go Σ_k γ^k r_{t+k} (episode 끝까지)."""
+    out = np.zeros_like(rew)
+    for st, ln, _, _ in eps:
+        acc = 0.0
+        for t in reversed(range(st, st + ln)):
+            acc = rew[t] + gamma * acc
+            out[t] = acc
+    return out
+#@endif
+#@if method in ("diffuser", "dd")
+
+
+def time_emb(t, dim):
+    half = dim // 2
+    f = torch.exp(-np.log(10_000) * torch.arange(half, device=t.device) / half)
+    x = t.float()[:, None] * f[None]
+    return torch.cat([x.sin(), x.cos()], -1)
+
+
+class ResBlock1D(nn.Module):
+    def __init__(self, i, o, e):
+        super().__init__()
+        self.c1, self.c2 = nn.Conv1d(i, o, 5, padding=2), nn.Conv1d(o, o, 5, padding=2)
+        self.n1, self.n2 = nn.GroupNorm(8, o), nn.GroupNorm(8, o)
+        self.e = nn.Linear(e, o)
+        self.skip = nn.Conv1d(i, o, 1) if i != o else nn.Identity()
+
+    def forward(self, x, e):
+        h = F.mish(self.n1(self.c1(x))) + self.e(e)[:, :, None]
+        return F.mish(self.n2(self.c2(h))) + self.skip(x)
+
+
+class TemporalUNet(nn.Module):
+    """시간축 1D U-Net (Janner 2022): 입력 (B, H, C) → 같은 모양. 조건 = 확산 시각 (+ 반환, Decision Diffuser)."""
+
+    def __init__(self, C, base, cond_dim=0):
+        super().__init__()
+        e = base * 4
+        self.emb = nn.Sequential(nn.Linear(base, e), nn.Mish(), nn.Linear(e, e))
+        self.cond = nn.Sequential(nn.Linear(cond_dim, e), nn.Mish(), nn.Linear(e, e)) if cond_dim else None
+        self.base = base
+        self.d1, self.d2 = ResBlock1D(C, base, e), ResBlock1D(base, 2 * base, e)
+        self.mid = ResBlock1D(2 * base, 2 * base, e)
+        self.u2, self.u1 = ResBlock1D(4 * base, base, e), ResBlock1D(2 * base, base, e)
+        self.down, self.up = nn.Conv1d(base, base, 3, 2, 1), nn.ConvTranspose1d(base, base, 4, 2, 1)
+        self.out = nn.Conv1d(base, C, 1)
+
+    def forward(self, x, t, cond=None):
+        e = self.emb(time_emb(t, self.base))
+        if self.cond is not None and cond is not None:
+            e = e + self.cond(cond)
+        x = x.transpose(1, 2)
+        h1 = self.d1(x, e)
+        h2 = self.d2(self.down(h1), e)
+        m = self.mid(h2, e)
+        u = self.up(self.u2(torch.cat([m, h2], 1), e))
+        u = self.u1(torch.cat([u, h1], 1), e)
+        return self.out(u).transpose(1, 2)
+
+
+class DDPM:
+    """이산 시각 DDPM (cosine β, ε 예측). 조건 상태(맨 앞 상태)는 매 단계 덮어쓴다(inpainting)."""
+
+    def __init__(self, n_steps, device):
+        s = 0.008
+        x = torch.linspace(0, n_steps, n_steps + 1, device=device)
+        ac = torch.cos(((x / n_steps) + s) / (1 + s) * np.pi * 0.5) ** 2
+        ac = ac / ac[0]
+        self.beta = (1 - ac[1:] / ac[:-1]).clamp(1e-4, 0.999)
+        self.alpha = 1 - self.beta
+        self.abar = torch.cumprod(self.alpha, 0)
+        self.T = n_steps
+
+    def q_sample(self, x0, t, noise):
+        a = self.abar[t][:, None, None]
+        return a.sqrt() * x0 + (1 - a).sqrt() * noise
+
+    def step(self, x, t, eps_hat):
+        """p(x_{t−1} | x_t): 평균 + (t > 0이면) 잡음."""
+        a, ab, b = self.alpha[t], self.abar[t], self.beta[t]
+        mean = (x - b / (1 - ab).sqrt() * eps_hat) / a.sqrt()
+        return mean + (b.sqrt() * torch.randn_like(x) if t > 0 else 0.0)
+#@endif
+#@if method == "diffuser"
+
+
+class TrajValue(nn.Module):
+    """잡음 낀 궤적 (B, H, C)와 확산 시각 → 할인 반환-to-go 추정 (guidance용)."""
+
+    def __init__(self, C, H, base):
+        super().__init__()
+        self.base = base
+        self.net = nn.Sequential(nn.Conv1d(C, base, 5, padding=2), nn.Mish(), nn.Conv1d(base, base, 5, 2, 2), nn.Mish(),
+                                 nn.Conv1d(base, base, 5, 2, 2), nn.Mish(), nn.Flatten())
+        self.head = nn.Sequential(nn.Linear(base * ((H + 3) // 4) + base, 256), nn.Mish(), nn.Linear(256, 1))
+
+    def forward(self, x, t):
+        return self.head(torch.cat([self.net(x.transpose(1, 2)), time_emb(t, self.base)], -1)).squeeze(-1)
+#@endif
+#@if method == "tt"
+
+
+class Discretizer:
+    """차원마다 따로 분위수 bin V개 (Janner 2021의 quantile 방식). 복원은 bin 안 자료의 평균."""
+
+    def __init__(self, X, V):
+        self.V = V
+        qs = np.linspace(0, 1, V + 1)
+        self.edges = np.quantile(X, qs, axis=0)                              # (V + 1, D)
+        idx = self.encode(X)
+        self.centers = np.stack([np.array([X[idx[:, d] == v, d].mean() if np.any(idx[:, d] == v)
+                                           else 0.5 * (self.edges[v, d] + self.edges[v + 1, d]) for v in range(V)])
+                                 for d in range(X.shape[1])], 1)             # (V, D)
+
+    def encode(self, X):
+        return np.stack([np.clip(np.searchsorted(self.edges[1:-1, d], X[:, d], side="right"), 0, self.V - 1)
+                         for d in range(X.shape[1])], 1)
+
+
+class TrajGPT(nn.Module):
+    """토큰 = (s_1 … s_n, a_1 … a_m, r, R) 차원별 bin. 차원마다 다른 임베딩 범위, 출력은 다음 토큰의 bin V개."""
+
+    def __init__(self, D, V, L, d_model, n_layer, n_head):
+        super().__init__()
+        self.D, self.V = D, V
+        self.tok = nn.Embedding(D * V, d_model)
+        self.pos = nn.Embedding(L * D, d_model)
+        layer = nn.TransformerEncoderLayer(d_model, n_head, 4 * d_model, dropout=0.1, batch_first=True, norm_first=True)
+        self.tf = nn.TransformerEncoder(layer, n_layer, enable_nested_tensor=False)
+        self.ln = nn.LayerNorm(d_model)
+        self.head = nn.Linear(d_model, V)
+
+    def forward(self, tokens):
+        """tokens (B, K) bin 번호, 위치 k의 차원 = k mod D. 반환 (B, K, V) = 위치 k + 1의 bin logits."""
+        K = tokens.shape[1]
+        dim = torch.arange(K, device=tokens.device) % self.D
+        x = self.tok(tokens + dim * self.V) + self.pos(torch.arange(K, device=tokens.device))
+        mask = torch.triu(torch.full((K, K), float("-inf"), device=tokens.device), 1)
+        return self.head(self.ln(self.tf(x, mask=mask)))
+#@endif
 
 
 #@if method in ("mopo", "combo", "mobile", "rambo", "moose", "maple", "bremen")
@@ -438,6 +587,13 @@ def train(seed, total_steps, out_dir, device, name):
 #@if method in ("mopo", "combo", "mobile", "rambo", "moose", "maple")
     if quick:
         cfg.update(model_steps=200, rollout_batch=200, rollout_freq=500, adv_freq=500, adv_steps=5)
+#@endif
+#@if method == "tt"
+    if quick:
+        cfg.update(beam=2, plan_horizon=1, eval_interval=total_steps, n_layer=1, seq_len=4, d_model=64)
+#@elif method in ("diffuser", "dd")
+    if quick:
+        cfg.update(diffusion_steps=5, candidates=2, eval_interval=total_steps, unet_base=16)
 #@endif
     seed_everything(seed)
     rng = np.random.default_rng(seed)
@@ -802,6 +958,112 @@ def train(seed, total_steps, out_dir, device, name):
     @torch.no_grad()
     def policy(s):
         return actor(to_t([s], device))[2][0].cpu().numpy()
+#@elif method in ("tt", "diffuser", "dd")
+    # [PC:input] sequence model of trajectories from D
+    n_obs = enc.out_dim
+    S_mu, S_sd = data["obs"].mean(0), data["obs"].std(0) + 1e-3
+    norm_s = lambda x: (np.asarray(x, np.float32) - S_mu) / S_sd
+    rtg = discounted_rtg(data["rew"], eps, gamma)
+#@if method == "tt"
+    L, V = cfg["seq_len"], cfg["bins"]
+    X_all = np.concatenate([data["obs"], data["act"], data["rew"][:, None], rtg[:, None]], 1).astype(np.float64)
+    disc = Discretizer(X_all, V)
+    D = X_all.shape[1]
+    T["tok"] = to_t(disc.encode(X_all), device, torch.long)
+    model = TrajGPT(D, V, L, cfg["d_model"], cfg["n_layer"], cfg["n_head"]).to(device)
+    starts = seq_index(eps, L)
+    # [PC:params] parameters
+    opt = optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=1e-4)
+    centers = torch.as_tensor(disc.centers, device=device, dtype=torch.float32)
+
+    @torch.no_grad()
+    def policy(s):
+        """표본 beam 계획 (Janner 2021의 beam search를 단순화): W개 후보가 행동 토큰을 표본하고, 보상·가치 토큰은
+        기댓값, 다음 상태 토큰은 표본으로 이어 간다. 점수 = Σ γ^h r̂_h + γ^(H−1) R̂_H. 가장 좋은 후보의 첫 행동."""
+        W, Hp = cfg["beam"], cfg["plan_horizon"]
+        full = np.concatenate([np.asarray(s, np.float64), np.zeros(D - n_obs)])[None]
+        st = torch.as_tensor(disc.encode(full), device=device)[:, :n_obs].repeat(W, 1)
+        seq, score, first = st, torch.zeros(W, device=device), None
+        for h in range(Hp):
+            for d in range(n_obs, D):
+                logits = model(seq)[:, -1]
+                if d < n_obs + act_dim:
+                    nxt = torch.distributions.Categorical(logits=logits / cfg["temperature"]).sample()
+                else:
+                    p = logits.softmax(-1)
+                    val = (p * centers[:, d]).sum(-1)
+                    nxt = (p * torch.arange(V, device=device)).sum(-1).round().long()
+                    if d == n_obs + act_dim:
+                        score += gamma ** h * val
+                    elif h == Hp - 1:
+                        score += gamma ** h * val
+                seq = torch.cat([seq, nxt[:, None]], 1)
+            if first is None:
+                first = seq[:, n_obs:n_obs + act_dim].clone()
+            if h < Hp - 1:
+                for d in range(n_obs):
+                    logits = model(seq)[:, -1]
+                    seq = torch.cat([seq, torch.distributions.Categorical(logits=logits).sample()[:, None]], 1)
+        best = int(score.argmax())
+        a = centers[first[best], torch.arange(n_obs, n_obs + act_dim, device=device)]
+        return a.cpu().numpy().astype(np.float32).clip(-1, 1)
+#@else
+    Hz = cfg["plan_horizon"]
+    starts = seq_index(eps, Hz)
+    S_n = to_t(norm_s(data["obs"]), device)
+    A_t = T["act"]
+    diff = DDPM(cfg["diffusion_steps"], device)
+#@if method == "diffuser"
+    C = n_obs + act_dim
+    model = TemporalUNet(C, cfg["unet_base"]).to(device)
+    value = TrajValue(C, Hz, cfg["unet_base"]).to(device)
+    R_t = to_t(rtg, device)
+    R_scale = float(np.abs(rtg).max() + 1e-6)
+    # [PC:params] parameters
+    opt = optim.Adam(model.parameters(), lr=cfg["lr"])
+    opt_v = optim.Adam(value.parameters(), lr=cfg["lr"])
+
+    @torch.no_grad()
+    def policy(s):
+        """값 기울기 guidance로 후보 K개 표본 (s_0 고정) → 가치가 가장 큰 계획의 첫 행동."""
+        K = cfg["candidates"]
+        s0 = to_t(norm_s(s), device)
+        x = torch.randn(K, Hz, C, device=device)
+        for t in reversed(range(diff.T)):
+            x[:, 0, :n_obs] = s0
+            tt = torch.full((K,), t, device=device, dtype=torch.long)
+            x = diff.step(x, t, model(x, tt))
+            with torch.enable_grad():
+                xg = x.detach().requires_grad_(True)
+                g = torch.autograd.grad(value(xg, tt).sum(), xg)[0]
+            x = x + cfg["guide_scale"] * g
+            x[:, 0, :n_obs] = s0
+        best = int(value(x, torch.zeros(K, device=device, dtype=torch.long)).argmax())
+        return x[best, 0, n_obs:].clamp(-1, 1).cpu().numpy().astype(np.float32)
+#@else
+    C = n_obs
+    model = TemporalUNet(C, cfg["unet_base"], cond_dim=1).to(device)
+    inv = nn.Sequential(nn.Linear(2 * n_obs, 256), nn.ReLU(), nn.Linear(256, 256), nn.ReLU(), nn.Linear(256, act_dim)).to(device)
+    R_lo, R_hi = float(rtg.min()), float(rtg.max())
+    Y_t = to_t((rtg - R_lo) / (R_hi - R_lo + 1e-6), device)
+    # [PC:params] parameters
+    opt = optim.Adam(list(model.parameters()) + list(inv.parameters()), lr=cfg["lr"])
+
+    @torch.no_grad()
+    def policy(s):
+        """반환 조건부 classifier-free guidance로 상태열 표본 (s_0 고정) → 역동역학 f(s_0, s_1)로 행동."""
+        s0 = to_t(norm_s(s), device)[None]
+        x = torch.randn(1, Hz, C, device=device)
+        y = torch.full((1, 1), cfg["target_return"], device=device)
+        for t in reversed(range(diff.T)):
+            x[:, 0] = s0
+            tt = torch.full((1,), t, device=device, dtype=torch.long)
+            e_c, e_u = model(x, tt, y), model(x, tt, torch.zeros_like(y) - 1)
+            x = diff.step(x, t, e_u + cfg["guidance_w"] * (e_c - e_u))
+        x[:, 0] = s0
+        return torch.tanh(inv(torch.cat([x[0, 0], x[0, 1]], -1))).cpu().numpy().astype(np.float32)
+#@endif
+#@endif
 #@elif method == "dt"
     # [PC:input] causal Transformer, context K
     K, scale = cfg["context"], cfg["return_scale"]
@@ -986,6 +1248,54 @@ def train(seed, total_steps, out_dir, device, name):
         torch.nn.utils.clip_grad_norm_(model.parameters(), 0.25)
         opt.step()
         info = f"loss={loss.detach().item():.4f}"
+#@elif method in ("tt", "diffuser", "dd")
+        # [PC:seq_sample] trajectory segments from D
+#@if method == "tt"
+        j = torch.as_tensor(starts[rng.integers(0, len(starts), B)], device=device)
+        tok = T["tok"][j[:, None] + torch.arange(L, device=device)[None]].reshape(B, -1)
+        # [PC:loss] next-token cross-entropy over every dimension
+        logits = model(tok[:, :-1])
+        loss = F.cross_entropy(logits.reshape(-1, V), tok[:, 1:].reshape(-1))
+        opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+        info = f"loss={loss.detach().item():.4f}"
+#@else
+        j = torch.as_tensor(starts[rng.integers(0, len(starts), B)], device=device)
+        idx = j[:, None] + torch.arange(Hz, device=device)[None]
+#@if method == "diffuser"
+        x0 = torch.cat([S_n[idx], A_t[idx]], -1)
+#@else
+        x0 = S_n[idx]
+        y = Y_t[j][:, None]
+        y = torch.where(torch.rand_like(y) < cfg["cond_dropout"], torch.zeros_like(y) - 1, y)
+#@endif
+        t = torch.as_tensor(rng.integers(0, diff.T, B), device=device)
+        noise = torch.randn_like(x0)
+        xt = diff.q_sample(x0, t, noise)
+        xt[:, 0, :n_obs] = x0[:, 0, :n_obs]                     # 첫 상태는 조건 (inpainting)
+        # [PC:loss] denoising loss
+#@if method == "diffuser"
+        e_hat = model(xt, t)
+        keep = torch.ones_like(x0)
+        keep[:, 0, :n_obs] = 0.0                                 # 조건으로 고정한 첫 상태는 손실에서 뺀다
+        loss = (((e_hat - noise) ** 2) * keep).sum() / keep.sum()
+        loss_v = F.mse_loss(value(xt, t), R_t[j] / R_scale)
+        opt_v.zero_grad()
+        loss_v.backward()
+        opt_v.step()
+#@else
+        loss = F.mse_loss(model(xt, t, y)[:, 1:], noise[:, 1:])
+        s_pair = S_n[j[:, None] + torch.arange(2, device=device)[None]]
+        loss = loss + F.mse_loss(torch.tanh(inv(s_pair.flatten(1))), A_t[j])
+#@endif
+        opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+        info = f"loss={loss.detach().item():.4f}"
+#@endif
 #@elif method not in ("mopo", "combo", "mobile", "rambo", "moose", "maple", "bremen", "lqrflm")
         # [PC:sample] minibatch from D
         s, a, r, s2, d = batch()
