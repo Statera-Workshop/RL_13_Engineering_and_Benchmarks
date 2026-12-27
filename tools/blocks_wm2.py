@@ -380,21 +380,42 @@ class GP(nn.Module):
         self.log_sf = nn.Parameter(torch.zeros(O, device=device))
         self.log_sn = nn.Parameter(torch.full((O,), -2.0, device=device))
 
+    def reset(self):
+        """초기값으로 (하이퍼파라미터가 NaN·발산했을 때)."""
+        with torch.no_grad():
+            self.log_ell.zero_()
+            self.log_sf.zero_()
+            self.log_sn.fill_(-2.0)
+
+    def ok(self):
+        return all(bool(torch.isfinite(p).all()) for p in self.parameters())
+
+    # 하이퍼파라미터 범위 제한 (rl32): 균형이 잡혀 자료가 거의 같아지면 잡음이 0으로, 길이 척도가 극단으로 가서
+    # 공분산이 양의 정부호가 아니게 되었다 (PC InvertedPendulum 시드 0·1·10·12, 12/22~25).
+    def ell(self):
+        return self.log_ell.clamp(-4.0, 4.0).exp()
+
+    def sf2(self):
+        return self.log_sf.clamp(-4.0, 4.0).exp() ** 2
+
+    def sn2(self):
+        return self.log_sn.clamp(-5.0, 0.0).exp() ** 2 + 1e-4
+
     def kern(self, A, B):
         """(O, n, m) 공분산."""
-        ell = self.log_ell.exp()[:, None, :]
+        ell = self.ell()[:, None, :]
         d = ((A[None, :, None, :] - B[None, None, :, :]) / ell[:, :, None, :]) ** 2
-        return self.log_sf.exp()[:, None, None] ** 2 * torch.exp(-0.5 * d.sum(-1))
+        return self.sf2()[:, None, None] * torch.exp(-0.5 * d.sum(-1))
 
     def nll(self, X, Y):
-        K = self.kern(X, X) + (self.log_sn.exp() ** 2 + 1e-5)[:, None, None] * torch.eye(len(X), device=X.device)
+        K = self.kern(X, X) + self.sn2()[:, None, None] * torch.eye(len(X), device=X.device)
         L = safe_cholesky(K)
         a = torch.cholesky_solve(Y.T.unsqueeze(-1), L)
         return (0.5 * (Y.T.unsqueeze(1) @ a).squeeze() + torch.log(torch.diagonal(L, dim1=1, dim2=2)).sum(-1)).sum() / len(X)
 
     def condition(self, X, Y):
         with torch.no_grad():
-            K = self.kern(X, X) + (self.log_sn.exp() ** 2 + 1e-5)[:, None, None] * torch.eye(len(X), device=X.device)
+            K = self.kern(X, X) + self.sn2()[:, None, None] * torch.eye(len(X), device=X.device)
             self.L = safe_cholesky(K)
             self.alpha = torch.cholesky_solve(Y.T.unsqueeze(-1), self.L)
         self.X = X
@@ -404,7 +425,7 @@ class GP(nn.Module):
         k = self.kern(self.X, x)                                   # (O, n, P)
         mean = (k.transpose(1, 2) @ self.alpha).squeeze(-1).T
         v = torch.cholesky_solve(k, self.L)
-        var = self.log_sf.exp()[:, None] ** 2 - (k * v).sum(1) + self.log_sn.exp()[:, None] ** 2
+        var = self.sf2()[:, None] - (k * v).sum(1) + self.sn2()[:, None]
         return mean, var.T.clamp_min(1e-6)
 
 
@@ -471,17 +492,30 @@ def train(seed, total_steps, out_dir, device, name):
             k = cfg["max_points"] // 2
             idx = np.concatenate([np.arange(len(Xa) - k, len(Xa)), rng.choice(len(Xa) - k, cfg["max_points"] - k, replace=False)])
             Xa, Ya = Xa[idx], Ya[idx]
-        xm, xs = Xa.mean(0), Xa.std(0) + 1e-6
-        ym, ys = Ya.mean(0), Ya.std(0) + 1e-6
+        xm, xs = Xa.mean(0), Xa.std(0) + 1e-3                     # 정규화 하한 1e-3 (변화가 거의 없는 차원 보호, rl32)
+        ym, ys = Ya.mean(0), Ya.std(0) + 1e-3
         X = torch.as_tensor((Xa - xm) / xs, device=device)
         Y = torch.as_tensor((Ya - ym) / ys, device=device)
+        if not gp.ok():
+            gp.reset()
         gopt = optim.Adam(gp.parameters(), lr=0.05)
         for _ in range(cfg["gp_iters"]):
-            loss = gp.nll(X, Y)
+            try:
+                loss = gp.nll(X, Y)
+            except torch.linalg.LinAlgError:
+                gp.reset()
+                break
+            if not torch.isfinite(loss):
+                gp.reset()
+                break
             gopt.zero_grad()
             loss.backward()
             gopt.step()
-        gp.condition(X, Y)
+        try:
+            gp.condition(X, Y)
+        except torch.linalg.LinAlgError:                          # 마지막 안전장치: 초기 하이퍼파라미터로 다시
+            gp.reset()
+            gp.condition(X, Y)
         xm_t, xs_t = torch.as_tensor(xm, device=device), torch.as_tensor(xs, device=device)
         ym_t, ys_t = torch.as_tensor(ym, device=device), torch.as_tensor(ys, device=device)
         # [PC:policy] policy improvement: particle rollouts through the GP, gradient of the expected cost
