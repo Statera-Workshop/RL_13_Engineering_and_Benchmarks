@@ -154,7 +154,7 @@ class QNet(nn.Module):
         if self.discrete:
             return self.body(self.enc(x))
         return self.body(torch.cat([self.enc(x), a], dim=-1)).squeeze(-1)
-#@if method in ("cql", "crr", "edac", "mcq", "iql", "mopo", "combo", "mobile", "rambo", "moose", "maple", "bremen")
+#@if method in ("cql", "crr", "edac", "mcq", "iql", "mopo", "combo", "mobile", "rambo", "moose", "maple", "bremen", "awac", "bear")
 
 
 class GaussianActor(nn.Module):
@@ -186,7 +186,7 @@ class GaussianActor(nn.Module):
         logp = (-0.5 * ((u - mu) / log_std.exp()) ** 2 - log_std - 0.5 * np.log(2 * np.pi)).sum(-1)
         return logp - (2 * (np.log(2) - u - F.softplus(-2 * u))).sum(-1)      # tanh 보정
 #@endif
-#@if method in ("bcq", "mcq", "plas", "moose")
+#@if method in ("bcq", "mcq", "plas", "moose", "bear")
 
 
 class VAE(nn.Module):
@@ -230,7 +230,7 @@ class Perturb(nn.Module):
     def forward(self, x, a):
         return (a + self.phi * torch.tanh(self.body(torch.cat([self.enc(x), a], -1)))).clamp(-1, 1)
 #@endif
-#@if method in ("plas", "prdc")
+#@if method in ("plas", "prdc", "td3bc")
 
 
 class DetActor(nn.Module):
@@ -588,6 +588,10 @@ def train(seed, total_steps, out_dir, device, name):
     if quick:
         cfg.update(model_steps=200, rollout_batch=200, rollout_freq=500, adv_freq=500, adv_steps=5)
 #@endif
+#@if method == "bear"
+    if quick:
+        cfg.update(n_sample=4)
+#@endif
 #@if method == "tt"
     if quick:
         cfg.update(beam=2, plan_horizon=1, eval_interval=total_steps, n_layer=1, seq_len=4, d_model=64)
@@ -681,6 +685,65 @@ def train(seed, total_steps, out_dir, device, name):
     @torch.no_grad()
     def policy(s):
         return actor(to_t([s], device))[2][0].cpu().numpy()
+#@elif method == "td3bc"
+    # [PC:input] deterministic actor and twin critics
+    actor = DetActor(enc, act_dim, H).to(device)
+    q1, q2 = QNet(enc, act_dim, H).to(device), QNet(enc, act_dim, H).to(device)
+    # [PC:target] target networks
+    actor_t, q1_t, q2_t = copy_of(actor), copy_of(q1), copy_of(q2)
+    # [PC:params] parameters
+    opt_a = optim.Adam(actor.parameters(), lr=cfg["lr_actor"])
+    opt_q = optim.Adam(list(q1.parameters()) + list(q2.parameters()), lr=cfg["lr_critic"])
+
+    @torch.no_grad()
+    def policy(s):
+        return actor(to_t([s], device))[0].cpu().numpy()
+#@elif method == "awac"
+    # [PC:input] tanh-Gaussian policy and twin critics
+    actor = GaussianActor(enc, act_dim, H).to(device)
+    qs = nn.ModuleList([QNet(enc, act_dim, H) for _ in range(2)]).to(device)
+    # [PC:target] target critics
+    qs_t = copy_of(qs)
+    # [PC:params] parameters
+    opt_a = optim.Adam(actor.parameters(), lr=cfg["lr_actor"])
+    opt_q = optim.Adam(qs.parameters(), lr=cfg["lr_critic"])
+    m = cfg["n_sample"]
+
+    def q_min(nets, x, a):
+        return torch.min(nets[0](x, a), nets[1](x, a))
+
+    @torch.no_grad()
+    def policy(s):
+        return actor(to_t([s], device))[2][0].cpu().numpy()
+#@elif method == "bear"
+    # [PC:input] tanh-Gaussian policy, critic ensemble, behavior VAE
+    actor = GaussianActor(enc, act_dim, H).to(device)
+    qs = nn.ModuleList([QNet(enc, act_dim, H) for _ in range(cfg["n_critics"])]).to(device)
+    vae = VAE(enc, act_dim, H, 2 * act_dim).to(device)
+    # [PC:target] target critics
+    qs_t = copy_of(qs)
+    # [PC:params] parameters
+    opt_a = optim.Adam(actor.parameters(), lr=cfg["lr_actor"])
+    opt_q = optim.Adam(qs.parameters(), lr=cfg["lr_critic"])
+    opt_v = optim.Adam(vae.parameters(), lr=cfg["lr_critic"])
+    log_lag = torch.zeros(1, device=device, requires_grad=True)
+    opt_l = optim.Adam([log_lag], lr=1e-3)
+    n = cfg["n_sample"]
+
+    def q_all(nets, x, a):
+        return torch.stack([qn(x, a) for qn in nets])
+
+    def mmd(x, y, sigma):
+        """Gaussian 커널 MMD² (x, y: (B, n, A))."""
+        k = lambda a, b: torch.exp(-((a.unsqueeze(2) - b.unsqueeze(1)) ** 2).sum(-1) / (2 * sigma ** 2)).mean((1, 2))
+        return (k(x, x) + k(y, y) - 2 * k(x, y)).clamp_min(1e-6).sqrt()
+
+    @torch.no_grad()
+    def policy(s):
+        """정책 표본 n개 중 Q가 가장 큰 것 (BEAR 평가 방식)."""
+        x = to_t([s], device).repeat(n, 1)
+        a = actor(x)[0]
+        return a[q_all(qs, x, a).mean(0).argmax()].cpu().numpy()
 #@elif method in ("cql", "edac", "mcq")
 #@if method == "edac"
     # [PC:input] tanh-Gaussian policy and an ensemble of N critics
@@ -1372,6 +1435,92 @@ def train(seed, total_steps, out_dir, device, name):
         # [PC:soft_update] soft target update
         soft(qn, q_t)
         info = f"loss_q={loss_q.detach().item():.3f} w_mean={w.mean().detach().item():.3f}"
+#@elif method == "td3bc"
+        # [PC:targets] target with clipped noise on the target action
+        with torch.no_grad():
+            noise = (torch.randn_like(a) * cfg["policy_noise"]).clamp(-cfg["noise_clip"], cfg["noise_clip"])
+            a2 = (actor_t(s2) + noise).clamp(-1, 1)
+            y = r + gamma * (1 - d) * torch.min(q1_t(s2, a2), q2_t(s2, a2))
+        # [PC:critic_update] critic update
+        loss_q = F.mse_loss(q1(s, a), y) + F.mse_loss(q2(s, a), y)
+        opt_q.zero_grad()
+        loss_q.backward()
+        opt_q.step()
+        if g % cfg["policy_delay"] == 0:
+            # [PC:actor_update] delayed actor update: λ Q / mean|Q| + behavior cloning
+            pi = actor(s)
+            qv = q1(s, pi)
+            lam = cfg["alpha_bc"] / qv.abs().mean().detach()
+            loss_a = -lam * qv.mean() + F.mse_loss(pi, a)
+            opt_a.zero_grad()
+            loss_a.backward()
+            opt_a.step()
+            # [PC:soft_update] soft target update
+            soft(q1, q1_t)
+            soft(q2, q2_t)
+            soft(actor, actor_t)
+        info = f"loss_q={loss_q.detach().item():.3f}"
+#@elif method == "awac"
+        # [PC:targets] target with a policy action at s'
+        with torch.no_grad():
+            y = r + gamma * (1 - d) * q_min(qs_t, s2, actor(s2)[0])
+        # [PC:critic_update] critic update
+        loss_q = F.mse_loss(qs[0](s, a), y) + F.mse_loss(qs[1](s, a), y)
+        opt_q.zero_grad()
+        loss_q.backward()
+        opt_q.step()
+        # [PC:advantage] advantage of the dataset action, weights normalized over the batch
+        with torch.no_grad():
+            sr = s.repeat_interleave(m, dim=0)
+            adv = q_min(qs, s, a) - q_min(qs, sr, actor(sr)[0]).view(B, m).mean(1)
+            w = (torch.softmax(adv / cfg["lam"], 0) * B).clamp(max=cfg["w_max"])
+        # [PC:actor_update] advantage-weighted actor update
+        loss_a = -(w * actor.log_prob(s, a)).mean()
+        opt_a.zero_grad()
+        loss_a.backward()
+        opt_a.step()
+        # [PC:soft_update] soft target update
+        soft(qs, qs_t)
+        info = f"loss_q={loss_q.detach().item():.3f} w_max={w.max().detach().item():.2f}"
+#@elif method == "bear"
+        # [PC:vae_update] behavior VAE
+        loss_v = vae.loss(s, a)
+        opt_v.zero_grad()
+        loss_v.backward()
+        opt_v.step()
+        # [PC:targets] soft clipped double-Q over n policy actions at s'
+        with torch.no_grad():
+            s2r = s2.repeat_interleave(n, dim=0)
+            qq = q_all(qs_t, s2r, actor(s2r)[0])
+            qt = (cfg["lambda_q"] * qq.min(0).values + (1 - cfg["lambda_q"]) * qq.max(0).values).view(B, n).max(1).values
+            y = r + gamma * (1 - d) * qt
+        # [PC:critic_update] critic ensemble update
+        loss_q = ((q_all(qs, s, a) - y) ** 2).mean(1).sum()
+        opt_q.zero_grad()
+        loss_q.backward()
+        opt_q.step()
+        # [PC:mmd] MMD between policy samples and behavior (VAE) samples
+        sr = s.repeat_interleave(n, dim=0)
+        a_pi = actor(sr)[0]
+        with torch.no_grad():
+            a_b = vae.decode(sr)
+        dist = mmd(a_pi.view(B, n, -1), a_b.view(B, n, -1), cfg["mmd_sigma"])
+        # [PC:actor_update] actor: maximize min Q subject to MMD <= ε (Lagrange multiplier)
+        lag = log_lag.exp().detach()
+        loss_a = (-q_all(qs, sr, a_pi).min(0).values.view(B, n).mean(1) + lag * (dist - cfg["epsilon"])).mean()
+        opt_a.zero_grad()
+        loss_a.backward()
+        opt_a.step()
+        # [PC:lagrange] dual ascent on the multiplier
+        loss_l = -(log_lag.exp() * (dist.detach() - cfg["epsilon"])).mean()
+        opt_l.zero_grad()
+        loss_l.backward()
+        opt_l.step()
+        with torch.no_grad():
+            log_lag.clamp_(-5.0, 10.0)
+        # [PC:soft_update] soft target update
+        soft(qs, qs_t)
+        info = f"loss_q={loss_q.detach().item():.3f} mmd={dist.mean().detach().item():.3f} lag={lag.item():.2f}"
 #@elif method in ("cql", "edac", "mcq")
         alpha = log_alpha.exp().detach()
 #@if method == "mcq"

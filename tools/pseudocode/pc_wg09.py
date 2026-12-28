@@ -167,6 +167,42 @@ DT = [
 ]
 
 
+# ---------------------------------------------------------------------- J10 TD3+BC, J11 AWAC, J12 BEAR (rl33)
+TD3BC = _wrap([
+    P("input", 0, "Input  : deterministic actor μ(s; θ) = tanh(f(s)), critics Q_1, Q_2"),
+    P("target", 0, "Target : μ(s; θ_targ), Q_i(s, a; φ_targ,i)"),
+    P("params", 0, "Parameters : α_θ, α_φ, τ, γ, |B|, target noise σ and clip c, policy delay d, BC weight α"),
+], [
+    P("targets", 1, "y ← r + γ (1 − d) min_i Q_i(s', clip(μ(s'; θ_targ) + clip(ε, −c, c)); φ_targ,i),  ε ~ N(0, σ²)"),
+    P("critic_update", 1, "Update both critics on (1/|B|) Σ (Q_i(s, a) − y)²"),
+    R("actor_update", 1, "every d steps: update the actor on −λ Q_1(s, μ(s)) + (μ(s) − a)²,  λ = α / mean|Q_1(s, μ(s))|"),
+    P("soft_update", 1, "θ_targ, φ_targ,i ← τ (θ, φ_i) + (1 − τ) (θ_targ, φ_targ,i)"),
+])
+AWAC = _wrap([
+    P("input", 0, "Input  : stochastic policy π(a | s; θ) (tanh-Gaussian), critics Q_1, Q_2"),
+    P("target", 0, "Target : Q_i(s, a; φ_targ,i)"),
+    P("params", 0, "Parameters : α_θ, α_φ, τ, γ, |B|, sampled actions m, temperature λ, weight clip w_max"),
+], [
+    P("targets", 1, "y ← r + γ (1 − d) min_i Q_i(s', a'; φ_targ,i),  a' ~ π(· | s')"),
+    P("critic_update", 1, "Update both critics on (1/|B|) Σ (Q_i(s, a) − y)²"),
+    R("advantage", 1, "A ← min_i Q_i(s, a) − (1/m) Σ_k min_i Q_i(s, a_k),  a_k ~ π(· | s);  w ← |B| softmax_B(A / λ), clipped"),
+    R("actor_update", 1, "Update the actor on − (1/|B|) Σ w log π(a | s; θ)   (a = dataset action)"),
+    P("soft_update", 1, "φ_targ,i ← τ φ_i + (1 − τ) φ_targ,i"),
+])
+BEAR = _wrap([
+    R("input", 0, "Input  : stochastic policy π(a | s; θ), critic ensemble Q_1 … Q_K, behavior VAE G_ω(a | s)"),
+    P("target", 0, "Target : Q_i(s, a; φ_targ,i)"),
+    R("params", 0, "Parameters : α_θ, α_φ, τ, γ, |B|, sampled actions n, λ (soft clipped double-Q), MMD kernel σ, threshold ε"),
+], [
+    P("vae_update", 1, "Update the VAE on ‖G_ω(s, a) − a‖² + ½ KL"),
+    P("targets", 1, "y ← r + γ (1 − d) max_k [λ min_i Q_i(s', a'_k) + (1 − λ) max_i Q_i(s', a'_k)],  a'_k ~ π(· | s')"),
+    P("critic_update", 1, "Update the critics on Σ_i (1/|B|) Σ (Q_i(s, a) − y)²"),
+    R("mmd", 1, "MMD(s) between n samples of π(· | s) and n samples of G_ω(s) (Gaussian kernel σ)"),
+    R("actor_update", 1, "Update the actor on (1/|B|) Σ [− mean_k min_i Q_i(s, a_k) + η (MMD(s) − ε)],  a_k ~ π(· | s)"),
+    R("lagrange", 1, "Dual ascent on η = exp(log η): log η ← log η + α (MMD − ε), clipped to [−5, 10]"),
+    P("soft_update", 1, "φ_targ,i ← τ φ_i + (1 − τ) φ_targ,i"),
+])
+
 # ---------------------------------------------------------------------- L09–L11 오프라인 sequence 계획 (rl31)
 def _seq(inp, params, loss):
     return [DATA, P("input", 0, *inp), P("params", 0, params), G_LOOP,
@@ -301,6 +337,9 @@ def catalog():
         "PLAS": (PLAS, "BCQ", "VAE 잠재 행동 공간에서 정책 학습"),
         "PRDC": (PRDC, "TD3", "데이터셋 행동과의 거리 정규화(최근접 탐색)"),
         "IQL (Implicit Q-Learning)": (IQL, "SAC", "expectile 회귀로 데이터 안에서만 가치 학습"),
+        "TD3+BC": (TD3BC, "TD3", "actor 손실에 행동 복제 항 (Q 크기로 정규화한 λ)"),
+        "AWAC": (AWAC, "SAC", "advantage 가중 actor (배치 softmax 가중치), 오프라인 단계"),
+        "BEAR": (BEAR, "BCQ", "MMD로 정책을 데이터 행동의 지지 안에 묶음 (Lagrange 승수)"),
         "Decision Transformer": (DT, "-", "반환 조건부 sequence 모델링 (오프라인)"),
         "Trajectory Transformer": (TT, "Decision Transformer", "(s, a, r, R) 차원별 토큰의 Transformer + beam 계획"),
         "Diffuser": (DIFFUSER, "Decision Transformer", "궤적 확산 모델 + 가치 guidance 계획 (첫 상태 inpainting)"),

@@ -69,7 +69,7 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "iLQR": "Q01", "DDP": "Q02", "MPPI": "Q03", "Neural ODE (Dynamics)": "S01", "HNN (Hamiltonian NN)": "S02",
          "Deep Koopman": "S03", "Deep Kalman Filter": "S04", "VRNN": "S05",
          "World Models": "W11", "PETS": "W12", "MBPO": "W13", "PILCO": "W14", "TD-MPC": "W15", "TD-MPC2": "W16",
-         "IRIS": "W17", "DIAMOND": "W18", "Trajectory Transformer": "L09", "Diffuser": "L10", "Decision Diffuser": "L11",
+         "IRIS": "W17", "DIAMOND": "W18", "TD3+BC": "J10", "AWAC": "J11", "BEAR": "J12", "Trajectory Transformer": "L09", "Diffuser": "L10", "Decision Diffuser": "L11",
          "Residual RL": "F21", "Online Policy Adaptation (RMA)": "P13",
          "MAACKTR": "N08", "Independent Q-Learning (MARL)": "N09", "VDN": "N10", "QMIX": "N11",
          "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
@@ -172,6 +172,10 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("PLAS", "PLAS", dict(OFF, method="plas"), ["mcc", "hc"]),
     ("PRDC", "PRDC", dict(OFF, method="prdc"), ["mcc", "hc"]),
     ("IQL (Implicit Q-Learning)", "IQL", dict(OFF, method="iql"), ["mcc", "hc"]),
+    # rl33: 오프라인 (모델 없음) 추가
+    ("TD3+BC", "TD3_BC", dict(OFF, method="td3bc"), ["mcc", "hc"]),
+    ("AWAC", "AWAC", dict(OFF, method="awac"), ["mcc", "hc"]),
+    ("BEAR", "BEAR", dict(OFF, method="bear"), ["mcc", "hc"]),
     ("Decision Transformer", "Decision_Transformer", dict(OFF, method="dt"), ["mc", "mcc"]),
     # rl31: 오프라인 sequence 계획 (같은 고정 데이터셋·평가)
     ("Trajectory Transformer", "Trajectory_Transformer", dict(OFF, method="tt"), ["mcc", "hc"]),
@@ -356,6 +360,9 @@ OFF_EXTRA = {
     "plas": dict(lr_actor=1e-4, lr_critic=1e-3, max_latent=2.0, vae_steps=20_000, lambda_q=1.0, policy_delay=2),
     "prdc": dict(lr_actor=3e-4, lr_critic=3e-4, beta=2.0, alpha_q=2.5, policy_delay=2, target_noise=0.2, target_noise_clip=0.5),
     "iql": dict(lr_actor=3e-4, lr_critic=3e-4, expectile=0.7, beta=3.0, w_max=100.0),
+    "td3bc": dict(lr_actor=3e-4, lr_critic=3e-4, alpha_bc=2.5, policy_noise=0.2, noise_clip=0.5, policy_delay=2),
+    "awac": dict(lr_actor=3e-4, lr_critic=3e-4, n_sample=4, lam=1.0, w_max=20.0),
+    "bear": dict(lr_actor=1e-4, lr_critic=3e-4, n_critics=2, n_sample=10, lambda_q=0.75, mmd_sigma=0.4, epsilon=0.05),
     "dt": dict(total_steps=30_000, batch_size=64, lr=1e-4, context=20, d_model=128, n_layer=3, n_head=1, return_scale=100.0),
     "tt": dict(total_steps=30_000, batch_size=64, lr=3e-4, seq_len=8, bins=64, d_model=128, n_layer=4, n_head=4, beam=32,
                plan_horizon=3, temperature=1.0, eval_interval=10_000, eval_episodes=1, eval_runs=10),
