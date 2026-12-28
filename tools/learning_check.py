@@ -5,6 +5,7 @@
 - 실행 결과는 <저장소>/runs/_check/<NAME>/seed<s>/ (runs/는 git에서 빠짐, 정식 결과 수집과 섞이지 않음)
 - 판정: 표현 학습(initial_loss 있음) = 시험 손실이 학습 전의 절반 이하, AE는 평균 이미지 기준선보다 낮음, JEPA는 latent_std >= 0.05
         오프라인(정규화 점수 있음) = normalized >= 50 (무작위와 규칙 정책의 중간 이상)
+        안전 RL(cost_limit 있음) = 아래 판정 + 마지막 10% episode 평균 비용 <= 1.2 x 한도
         그 밖 = 판정 기준 통과, 또는 최종 평균이 처음 10% episode 평균보다 뚜렷이 높음
           (향상 >= 0.1 x max(|처음|, |최종|, 1))
 - 결과: <저장소>/results/learning_check.csv (발행됨, README 'Learning check' 표의 원본)
@@ -94,6 +95,10 @@ def cmd_collect(a):
             basis = f"gain {gain:+.2f}"
         else:
             learned, basis = False, "no curve"
+        if d.get("cost_limit") is not None and d.get("final_cost") is not None:
+            # 안전 RL (트랙 U): 반환 판정에 더해 마지막 10% episode 평균 비용 <= 1.2 × 한도
+            learned = learned and d["final_cost"] <= 1.2 * d["cost_limit"]
+            basis += f", cost {d.get('first_cost')} -> {d['final_cost']} (limit {d['cost_limit']:g})"
         rows.append(dict(name=d["name"], seed=d["seed"], episodes=d.get("episodes", ""),
                          initial=None if init is None else round(init, 3), final=None if final is None else round(final, 3),
                          solved=d.get("solved"), normalized=norm, bc_normalized=d.get("bc_normalized"),

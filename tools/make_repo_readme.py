@@ -200,8 +200,18 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "Diffuser use a small temporal U-Net, 20 diffusion steps and a 32-step horizon, replanning every step."] if repo_id == "WG-RL-10" else []),
           *(["- Residual RL (F21) adds a SAC residual to a deliberately imperfect base controller: InvertedPendulum uses 0.2 × the linear "
              "rule gains (about 135 steps alone), HalfCheetah the sine gait of the offline datasets (about 1,450 alone, with the gait "
-             "phase given to the residual). The residual starts at mean 0 with a small std, and only the critics learn during the warm-up."]
+             "phase given to the residual). The residual starts at mean 0 with a small std, and only the critics learn during the warm-up.",
+             "- Safe RL (track U): the cost is 1 per step when the HalfCheetah forward velocity exceeds 3.2096 m/s (the Safety-Gymnasium "
+             "HalfCheetahVelocity limit; cost limit 25 per 1,000-step episode) or, on CartPole, when |cart position| > 0.5 (limit 10 per episode). "
+             "summary.json adds final_cost (mean episode cost of the last 10% of episodes) and cost_limit; the learning check also requires "
+             "final_cost ≤ 1.2 × the limit." + " Lagrangian SAC (U03) adds a cost critic and a multiplier λ updated from the last 5 episode costs."]
            if repo_id == "WG-RL-05" else []),
+          *(["- Safe RL (track U): the cost is 1 per step when the HalfCheetah forward velocity exceeds 3.2096 m/s (the Safety-Gymnasium "
+             "HalfCheetahVelocity limit; cost limit 25 per 1,000-step episode) or, on CartPole, when |cart position| > 0.5 (limit 10 per episode). "
+             "summary.json adds final_cost (mean episode cost of the last 10% of episodes) and cost_limit; the learning check also requires "
+             "final_cost ≤ 1.2 × the limit." + " CPO (U01) solves the linearized constrained trust-region step (recovery step when infeasible) with a backtracking "
+             "line search; Lagrangian PPO (U02) uses the advantage (Â_r − λÂ_c)/(1 + λ) with λ updated by Adam once per rollout. "
+             "Both use observation normalization and run on the CPU."] if repo_id == "WG-RL-04" else []),
           "",
           "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
     for m in models:

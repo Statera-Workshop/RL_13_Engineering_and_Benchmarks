@@ -13,6 +13,7 @@ KEYS = ["solved", "solved_episode", "final_mean", "final_std", "eval_last", "gre
 OFFLINE_KEYS = ["random_return", "rule_return", "data_return", "offline_return", "bc_return", "normalized", "bc_normalized"]
 # 표현·동역학 학습(손실 판정)과 계획(정규화 판정)의 열 (rl30에서 추가: 그 전에는 summary.csv에 비어 있었음)
 OFFLINE_KEYS += ["initial_loss", "final_loss", "baseline_loss", "latent_std", "reference"]
+OFFLINE_KEYS += ["final_cost", "cost_limit"]                                  # rl34 안전 RL
 
 
 def main():
