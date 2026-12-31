@@ -30,6 +30,7 @@ import blocks_wm2 as BW2                # noqa: E402
 import blocks_extra as BEX              # noqa: E402
 import blocks_safe as BSF               # noqa: E402
 import blocks_psearch as BPS            # noqa: E402
+import blocks_crl as BCR                # noqa: E402
 from pc_wg12 import catalog as wg12_catalog   # noqa: E402
 from pc_wg11 import catalog as wg11_catalog   # noqa: E402
 from pc_wg07 import catalog as wg07_catalog   # noqa: E402
@@ -45,6 +46,7 @@ from pc_wm2 import catalog as wm2_catalog   # noqa: E402
 from pc_extra import catalog as extra_catalog   # noqa: E402
 from pc_safe import catalog as safe_catalog   # noqa: E402
 from pc_psearch import catalog as psearch_catalog   # noqa: E402
+from pc_crl import catalog as crl_catalog   # noqa: E402
 import model_catalog as MC_            # noqa: E402
 
 ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored State": "L04", "R2D2": "L05", "R2D3": "M05",
@@ -73,7 +75,7 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "iLQR": "Q01", "DDP": "Q02", "MPPI": "Q03", "Neural ODE (Dynamics)": "S01", "HNN (Hamiltonian NN)": "S02",
          "Deep Koopman": "S03", "Deep Kalman Filter": "S04", "VRNN": "S05",
          "World Models": "W11", "PETS": "W12", "MBPO": "W13", "PILCO": "W14", "TD-MPC": "W15", "TD-MPC2": "W16",
-         "IRIS": "W17", "DIAMOND": "W18", "TD3+BC": "J10", "AWAC": "J11", "BEAR": "J12", "CPO": "U01", "Lagrangian PPO": "U02", "Lagrangian SAC": "U03", "REPS": "V01", "PoWER": "V02", "PI²": "V03", "GP-BO": "V04", "Trajectory Transformer": "L09", "Diffuser": "L10", "Decision Diffuser": "L11",
+         "IRIS": "W17", "DIAMOND": "W18", "TD3+BC": "J10", "AWAC": "J11", "BEAR": "J12", "CPO": "U01", "Lagrangian PPO": "U02", "Lagrangian SAC": "U03", "REPS": "V01", "PoWER": "V02", "PI²": "V03", "GP-BO": "V04", "Progress & Compress (P&C)": "X01", "CLEAR": "X02", "CompoNet": "X03", "HyperCRL": "X04", "Trajectory Transformer": "L09", "Diffuser": "L10", "Decision Diffuser": "L11",
          "Residual RL": "F21", "Online Policy Adaptation (RMA)": "P13",
          "MAACKTR": "N08", "Independent Q-Learning (MARL)": "N09", "VDN": "N10", "QMIX": "N11",
          "I-JEPA": "R03", "Temporal JEPA": "R04", "Action-conditioned JEPA": "R05", "Multi-horizon JEPA": "R06", "V-JEPA": "R07"}
@@ -280,6 +282,11 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("PoWER", "PoWER", dict(W6, family="psearch", mode="power"), ["ip", "mcc"]),
     ("PI²", "PI2", dict(W6, family="psearch", mode="pi2"), ["ip", "mcc"]),
     ("GP-BO", "GP_BO", dict(W6, family="psearch", mode="gpbo"), ["ip", "mcc"]),
+    # rl36: 트랙 X 연속 RL (과제 순서 4개)
+    ("Progress & Compress (P&C)", "Progress_and_Compress", dict(W6, family="crl", mode="pc"), ["cp"]),
+    ("CLEAR", "CLEAR", dict(W6, family="crl", mode="clear"), ["cp"]),
+    ("CompoNet", "CompoNet", dict(W6, family="crl", mode="componet"), ["mcc"]),
+    ("HyperCRL", "HyperCRL", dict(W6, family="crl", mode="hypercrl"), ["mcc"]),
     # WG-RL-10 L07: PPO + 게이트 Transformer-XL 기억 (속도 가린 부분 관측)
     ("GTrXL", "GTrXL", dict(family="gtrxl", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
 ]
@@ -538,6 +545,14 @@ PS_MODE = {"reps": dict(_PS, n_samples=20, epsilon=1.0, min_var=1e-4),
            "power": dict(_PS, n_samples=10, n_best=10, beta=2.0, decay=0.97, sigma_min=0.05),
            "pi2": dict(_PS, n_samples=20, h=10.0, cov_lr=0.3, min_var=1e-4),
            "gpbo": dict(_PS, n_init=10, n_cand=2000, box=10.0)}
+CRL_MODE = {"pc": dict(total_steps=400_000, hidden=64, gamma=0.99, lr=7e-4, lr_kb=1e-3, rollout=16, entropy=0.01, progress_frac=0.8,
+                       distill_states=20_000, distill_steps=2000, ewc=100.0, ewc_gamma=0.9, eval_episodes=5),
+            "clear": dict(total_steps=400_000, hidden=64, gamma=0.99, lr=5e-4, segment=20, batch_segments=8, entropy=0.01,
+                          replay_size=5000, policy_cloning=0.01, value_cloning=0.005, eval_episodes=5),
+            "componet": dict(total_steps=200_000, hidden=128, gamma=0.99, lr=3e-4, tau=0.005, alpha0=0.2, batch_size=256,
+                             warmup=5000, eval_episodes=3),
+            "hypercrl": dict(total_steps=60_000, d_emb=8, h_dyn=32, h_hyper=64, lr=1e-3, K=64, horizon=60, sigma=1.0, lam=1.0,
+                             energy_coef=1e4, beta=0.01, train_steps=50, batch_size=256, eval_episodes=2)}
 LQR_EXTRA = dict(kl_step=0.1, prior_n0=10.0, local_width=0.1, eval_interval=5)   # K08: 예산 = 반복 수 I × 지평 T
 LQR_GAME = {"mcc": dict(horizon=300, total_steps=30_000),       # 규칙 정책은 약 100 step에 목표 도착
             "ip": dict(horizon=1000, total_steps=40_000)}       # episode 전체 (1000 step)
@@ -589,7 +604,7 @@ Pseudocode — {title}   (◀ = 기준 알고리즘 대비 바뀐 줄, 들여쓰
 
 IMPORTS = '''
 import argparse
-#@if family in ("repr", "marl", "wm2", "resid", "rma", "safe")
+#@if family in ("repr", "marl", "wm2", "resid", "rma", "safe", "crl")
 import copy
 #@endif
 import csv
@@ -677,7 +692,7 @@ def is_success(terminated, reward):
 #@endif
 
 
-#@if family not in ("dyn", "mpc", "wmplan", "dreamer", "repr", "marl", "optctl", "ldyn", "wm2", "resid", "rma", "safe", "psearch")
+#@if family not in ("dyn", "mpc", "wmplan", "dreamer", "repr", "marl", "optctl", "ldyn", "wm2", "resid", "rma", "safe", "psearch", "crl")
 class ObsEncoder(nn.Module):
 #@if game in ("fl", "fl8", "taxi")
     """이산 관측(칸 번호) → one-hot 벡터."""
@@ -2102,7 +2117,9 @@ def preprocess(text, feat, pc_text):
 
 
 def make_cfg(family, game, feat):
-    c = dict(CFG[(family, game)]) if family not in ("dist", "meta", "optctl", "ldyn", "wm2", "resid", "rma", "safe", "psearch") else {}
+    c = dict(CFG[(family, game)]) if family not in ("dist", "meta", "optctl", "ldyn", "wm2", "resid", "rma", "safe", "psearch", "crl") else {}
+    if family == "crl":
+        c = dict(CRL_MODE[feat["mode"]])
     if family == "psearch":
         c = {**PS_MODE[feat["mode"]], **PS_GAME[game]}
     if family == "safe":
@@ -2174,7 +2191,7 @@ def make_cfg(family, game, feat):
                      info_constraint=0.5, beta_step=1e-3)
         if feat.get("adv") == "eairl":
             c.update(lambda_info=0.1)
-    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl", "dist", "meta", "optctl", "ldyn", "wm2", "resid", "rma", "safe", "psearch"):
+    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil", "wmplan", "dreamer", "repr", "marl", "dist", "meta", "optctl", "ldyn", "wm2", "resid", "rma", "safe", "psearch", "crl"):
         if family == "bcil" and feat["method"] == "dagger":
             c["total_steps"] = 10
     elif family == "rdqn":
@@ -2280,6 +2297,8 @@ def build(num, title, stem, feat, game, cat):
         body += BEX.RMA
     elif family == "psearch":
         body += BPS.PSEARCH
+    elif family == "crl":
+        body += {"pc": BCR.CRL_DISCRETE, "clear": BCR.CRL_DISCRETE, "componet": BCR.CRL_COMPONET, "hypercrl": BCR.CRL_HYPER}[feat["mode"]]
     elif family == "safe":
         body += BSF.SAC_LAG if feat["mode"] == "saclag" else BSF.ONP_SAFE
     elif family == "wm2":
@@ -2320,6 +2339,8 @@ def build(num, title, stem, feat, game, cat):
         head = head.replace("결과: runs/", "예산 --steps = 결합 환경 step 수 (episode = 25 step), 결과: runs/")
     if family in ("resid", "rma"):
         head = head.replace("결과: runs/", "예산 --steps = 환경 step 수, 결과: runs/")
+    if family == "crl":
+        head = head.replace("결과: runs/", "예산 --steps = 전체 환경 step (과제 4개에 같은 몫), 끝에 모든 과제 평가 → summary.json task_returns_final·avg_all_tasks, 결과: runs/")
     if family == "psearch":
         head = head.replace("결과: runs/", "예산 --steps = 환경 step 수 (표본 episode + 반복마다 평가 episode 1개, 평가 episode만 기록), 결과: runs/")
     if family == "safe":
@@ -2354,7 +2375,7 @@ def build(num, title, stem, feat, game, cat):
 
 def main():
     cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog(), **wg06_catalog(), **wg07_catalog(), **wg11_catalog(), **wg12_catalog(),
-           **qs_catalog(), **wm2_catalog(), **extra_catalog(), **safe_catalog(), **psearch_catalog()}
+           **qs_catalog(), **wm2_catalog(), **extra_catalog(), **safe_catalog(), **psearch_catalog(), **crl_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)

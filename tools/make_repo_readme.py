@@ -192,7 +192,13 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "power through an encoder z = μ(e), phase 2 trains an adaptation module that estimates z from the last 30 (s, a) pairs; "
              "the judgment uses the normalized score of the deployed policy on new test tasks. SAC replaces the PPO of the original.",
              "- Not implemented: SPIRAL and SiMPL (marked optional, need other environments), Pearl (a library, not an algorithm); "
-             "the PEARL algorithm is listed separately (P11, planned)."]
+             "the PEARL algorithm is listed separately (P11, planned).",
+             "- Continual RL (track X) trains on 4 tasks in sequence with an equal share of `--steps`: CartPole with changed pole length, "
+             "push force and gravity (P&C, CLEAR) and MountainCarContinuous with engine power 0.0015, 0.0011, 0.0021, 0.0013 (CompoNet, HyperCRL). "
+             "The recorded returns are those of the current task; after the last task every task is evaluated and summary.json adds "
+             "task_returns_final and avg_all_tasks (forgetting). Simplifications: P&C uses A2C instead of A3C; CLEAR runs one actor with "
+             "segments of 20 steps and reservoir replay; CompoNet adds one SAC policy module per task with attention over the earlier "
+             "modules' outputs (task critics start fresh); HyperCRL plans with MPPI using a mechanical-energy bonus, as the MPPI model in RL_02."]
             if repo_id == "WG-RL-12" else []),
           *(["- Trajectory Transformer, Diffuser and Decision Diffuser (L09–L11) use the same fixed datasets, evaluation and normalized "
              "score as the offline repository (random, rule and noisy-rule episodes). Simplifications: the Trajectory Transformer plans with "
