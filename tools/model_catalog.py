@@ -252,6 +252,11 @@ m("V04", "V 정책 탐색 (소량 시행)", "GP Bayesian Optimization", "-", "�
 m("V05", "V 정책 탐색 (소량 시행)", "Black-DROPS", "W14", "GP 동역학 + 정책을 CMA-ES로 최적화 (기울기 없음, 다중 코어)", {IP: E, MCC: E}, "", note="2026-12-24 추가 (D: PAI-SG RL 경로 대조로 추가 (결정 28))")
 m("R08", "R 표현 학습", "CURL", "W04", "픽셀 관측의 대조 표현(InfoNCE) + SAC", {CP: E}, "CartPole 화면 (pixel)", note="2026-12-24 추가 (D: PAI-SG RL 경로 대조로 추가 (결정 28))")
 m("R09", "R 표현 학습", "Contrastive RL", "-", "목표 조건 critic을 대조 학습으로 (보상 없이 목표 도달)", {FL: E, MCC: E}, "무작위 목표", note="2026-12-24 추가 (D: PAI-SG RL 경로 대조로 추가 (결정 28))")
+T = "X 연속 RL"
+m("X01", T, "Progress & Compress (P&C)", "F03", "과제마다 active column 학습(progress) → knowledge base로 증류 + online EWC(compress)", {CP: E}, "CartPole 물리 변경 과제 순서", note="2026-12-28 추가 (E: PAI-SG Phase 11 연속 학습 후보에서 RL로 넘김, v2.4 CL18)")
+m("X02", T, "CLEAR", "M02", "IMPALA(V-trace) + 재생 버퍼의 behavior cloning(정책·가치) 항으로 망각 억제", {CP: E}, "CartPole 물리 변경 과제 순서", note="2026-12-28 추가 (E: PAI-SG Phase 11 연속 학습 후보에서 RL로 넘김, v2.4 CL19)")
+m("X03", T, "CompoNet", "F12", "과제마다 정책 모듈 추가, 이전 모듈 출력을 attention으로 조합 (SAC)", {MCC: E}, "MountainCarCont power 과제 순서", note="2026-12-28 추가 (E: PAI-SG Phase 11 연속 학습 후보에서 RL로 넘김, v2.4 CL20)")
+m("X04", T, "HyperCRL", "W12", "hypernetwork가 과제 임베딩 → 동역학 모델 가중치 생성 + MPC, 이전 과제 출력 정규화", {MCC: E}, "MountainCarCont power 과제 순서", note="2026-12-28 추가 (E: PAI-SG Phase 11 연속 학습 후보에서 RL로 넘김, v2.4 CL21)")
 
 # ---- 워킹 그룹 저장소 · 서적 위치
 REPOS = [
@@ -283,6 +288,8 @@ def repo_of(i):
         return "WG-RL-06" if i == "V05" else "WG-RL-04"
     if p == "S":
         return "WG-RL-06"
+    if p == "X":                                      # 연속 RL (과제 순서): 메타·계층 저장소의 과제 분포를 재사용
+        return "WG-RL-12"
     if p == "C" or (p == "D" and n not in (14, 17)):
         return "WG-RL-01"
     if (p == "D" and n in (14, 17)) or (p == "E" and n in (1, 2)) or (p == "W" and n <= 3):
@@ -340,6 +347,7 @@ BOOK = {  # 모델 → 서적 v3 1차 위치
 }
 BOOK.update({"E16": "V30 01_06", "F16": "V30 02_05", "F17": "V30 02_03", "F18": "V30 02_06", "F19": "V30 03_03", "F20": "V30 03_05", "F21": "V30 03_02", "J10": "V30 06_08", "J11": "V30 06_08", "J12": "V30 06_08", "L09": "V30 07_05", "L10": "V30 07_05", "L11": "V30 07_05", "N12": "V30 05_05", "N13": "V30 05_04", "P11": "V30 09_01", "P12": "V30 09_01", "P13": "V30 09_01", "W11": "V30 04_02", "W12": "V10 07_02", "W13": "V10 07_02", "W14": "V10 07_02", "W15": "V30 04_04", "W16": "V30 04_05", "W17": "V30 04_05", "W18": "V30 04_05", "W19": "V30 04_04", "Q01": "V10 07_02", "Q02": "V10 07_02", "Q03": "V10 07_02", "S01": "V10 07_01", "S02": "V10 07_01", "S03": "V10 07_01", "S04": "V10 07_01", "S05": "V10 07_01", "T01": "-", "T02": "-", "T03": "-"})
 BOOK.update({"P14": "V30 09_01", "P15": "V30 09_01", "U01": "V30 02_05", "U02": "V30 02_06", "U03": "V30 03_03", "J13": "V30 06_08", "J14": "V30 06_08", "J15": "V30 06_08", "V01": "V30 02_05", "V02": "V30 02_05", "V03": "V30 02_05", "V04": "V30 02_05", "V05": "V30 02_05", "R08": "V30 04_02", "R09": "V30 04_02"})
+BOOK.update({"X01": "V30 09_01", "X02": "V30 09_01", "X03": "V30 09_01", "X04": "V30 09_01"})
 for x in X:
     x["repo"] = repo_of(x["id"])
     x["sec"] = BOOK[x["id"]]

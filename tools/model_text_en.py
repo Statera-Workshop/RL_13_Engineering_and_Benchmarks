@@ -204,6 +204,10 @@ EN = {
  "V05": ('Black-DROPS', 'GP dynamics with black-box (CMA-ES) policy optimization'),
  "R08": ('CURL', 'contrastive (InfoNCE) pixel representations with SAC'),
  "R09": ('Contrastive RL', 'goal-conditioned critic learned by contrastive learning'),
+ "X01": ('Progress & Compress (P&C)', 'per-task active column distilled into a knowledge base with online EWC'),
+ "X02": ('CLEAR', 'IMPALA with behavior-cloning terms on replayed experience against forgetting'),
+ "X03": ('CompoNet', 'a new policy module per task composing earlier modules through attention (SAC)'),
+ "X04": ('HyperCRL', 'hypernetwork generating task-specific dynamics-model weights for MPC, regularized on earlier tasks'),
 }
 REPO_EN = {
  "WG-RL-01": "Bandits, dynamic programming, Monte Carlo, TD learning and Dyna (tabular)",

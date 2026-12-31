@@ -211,7 +211,12 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
              "summary.json adds final_cost (mean episode cost of the last 10% of episodes) and cost_limit; the learning check also requires "
              "final_cost ≤ 1.2 × the limit." + " CPO (U01) solves the linearized constrained trust-region step (recovery step when infeasible) with a backtracking "
              "line search; Lagrangian PPO (U02) uses the advantage (Â_r − λÂ_c)/(1 + λ) with λ updated by Adam once per rollout. "
-             "Both use observation normalization and run on the CPU."] if repo_id == "WG-RL-04" else []),
+             "Both use observation normalization and run on the CPU.",
+             "- Policy search with few trials (track V: REPS, PoWER, PI², GP-BO) searches the parameters θ of a small policy "
+             "(InvertedPendulum a = clip(θᵀs, ±3), MountainCarContinuous a = tanh(θᵀ[x, 10v, 1])) with numpy on the CPU. "
+             "REPS, PoWER and PI² sample θ from a Gaussian search distribution and record one evaluation episode of the mean θ per "
+             "iteration; GP-BO records every evaluated θ. PoWER explores in parameter space (the original perturbs actions per step) "
+             "and PI² is the episodic black-box form with covariance adaptation (PI²-CMA)."] if repo_id == "WG-RL-04" else []),
           "",
           "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
     for m in models:
