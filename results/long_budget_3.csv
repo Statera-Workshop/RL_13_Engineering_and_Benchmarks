@@ -1,0 +1,9 @@
+name,tag,seed,episodes,steps,first10,final_mean,best10,wall_h
+DIAMOND_Breakout,long200k,20,1187,199939,1.14,1.04,2.1,3.65
+Dreamer_V2_Breakout,long200k,20,1074,200069,1.0,0.7,2.3,1.99
+Dreamer_V3_Breakout,long200k,20,1177,200146,1.1,1.04,2.5,2.04
+IRIS_Breakout,long200k,20,1025,199841,1.01,0.21,1.7,10.37
+MBPO_HalfCheetah,long250k,22,250,250000,2080.35,8848.626422401792,9198.56,9.12
+TD_MPC2_HalfCheetah,long400k,21,400,400000,1234.47,2436.4301944009108,2462.11,18.94
+TD_MPC_HalfCheetah,long500k,22,500,500000,2771.67,8317.340777530986,9830.4,9.54
+World_Models_Breakout,long200k,20,1122,200044,1.22,3.12,4.4,0.26
