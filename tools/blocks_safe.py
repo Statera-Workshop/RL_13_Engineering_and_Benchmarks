@@ -403,7 +403,7 @@ def train(seed, total_steps, out_dir, device, name):
             ret, cost, length = 0.0, 0.0, 0
             if step > cfg["warmup"]:
                 # [PC:lagrange] dual ascent on λ from recent episode costs: λ ← max(0, λ + α_λ (J_c − d))
-                lag_loss = -lag * (costlog.recent(5) - d_lim)
+                lag_loss = -lag * (costlog.recent(5) - d_lim) / d_lim          # rl37: 위반을 한도로 나눔 (Adam이라 크기보다 부호·일관성)
                 lag_opt.zero_grad()
                 lag_loss.backward()
                 lag_opt.step()
@@ -436,7 +436,8 @@ def train(seed, total_steps, out_dir, device, name):
             an, lp = sac.actor(bs)
             q1n, q2n = sac.critic(bs, an)
             lam_v = lag.detach()
-            aloss = (alpha * lp - torch.min(q1n, q2n) + lam_v * qc(bs, an)).mean() / (1 + lam_v)
+            # rl37: (1+λ)로 나누지 않는다 — λ가 커지면 비용 항이 반환 항을 이길 수 있어야 함 (rl34에서 cost 580)
+            aloss = (alpha * lp - torch.min(q1n, q2n) + lam_v * qc(bs, an)).mean()
             sac.aopt.zero_grad()
             aloss.backward()
             sac.aopt.step()

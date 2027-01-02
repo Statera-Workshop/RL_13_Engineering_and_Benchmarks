@@ -134,7 +134,14 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
           "- The files are generated from shared blocks by `tools/build_single.py` in WG-RL-13; edit the generator, not the files.",
           *(["- Offline RL files: each run first collects a fixed dataset (random, rule and noisy-rule episodes, one third each) and then "
              "learns from it only; the environment is used for evaluation only, `--steps` counts gradient steps, and the judgment uses the "
-             "final evaluation episodes. A behavior-cloning baseline on the same dataset is stored with every run."] if repo_id == "WG-RL-09" else []),
+             "final evaluation episodes. A behavior-cloning baseline on the same dataset is stored with every run.",
+             "- Offline-to-online (J13 RLPD, J14 Cal-QL, J15 HIL-SERL) start from the same dataset and then act online; `--steps` is the "
+             "number of online environment steps and the recorded returns are the online training episodes (no normalized score). "
+             "RLPD: 10 LayerNorm critics, target = min over a random pair, 5 critic updates per step (the paper uses 20), batches half from the dataset. "
+             "Cal-QL: CQL pre-training with Q(s, a_π) floored by the dataset discounted return-to-go, for as many gradient steps as "
+             "online steps, then online fine-tuning with symmetric batches (the CQL term is used offline only). HIL-SERL: demonstrations "
+             "= rule-policy episodes; a simulated human (the rule policy) intervenes with probability 0.3 decaying to 0 by half of the "
+             "budget, and intervened transitions are also added to the demonstration buffer."] if repo_id == "WG-RL-09" else []),
           *(["- The files are converted from the working group's earlier single-script versions (Dreamer V1–V3, RSSM, PlaNet, JEPA); "
              "hyperparameters follow those scripts. Only `terminated` is used as the end of an episode in the targets.",
              "- World models and Dreamer: `--steps` counts environment steps including the random prefill. "

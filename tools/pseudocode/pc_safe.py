@@ -37,9 +37,9 @@ SACLAG = [
     P("params", 0, "Parameters : warm-up steps, SAC α, τ, γ, |B|, multiplier step α_λ"),
     P("loop", 0, "for each environment step do"),
     R("act", 1, "a ~ π_θ(· | s) (random during the warm-up); store (s, a, r, c, s')"),
-    R("lagrange", 1, "at each episode end: λ ← max(0, λ + α_λ (J_c − d))  (J_c = mean cost of the last 5 episodes)"),
+    R("lagrange", 1, "at each episode end: λ ← max(0, λ + α_λ (J_c − d) / d)  (J_c = mean cost of the last 5 episodes, Adam)"),
     R("critic_update", 1, "SAC update of Q_1, Q_2;  Q_c toward c + γ (1 − d) Q_c,targ(s', a'),  a' ~ π_θ(· | s')"),
-    R("actor_update", 1, "Update π_θ on (α log π − min_i Q_i + λ Q_c) / (1 + λ); update α toward the target entropy"),
+    R("actor_update", 1, "Update π_θ on α log π − min_i Q_i + λ Q_c; update α toward the target entropy"),
     P("soft_update", 1, "Soft target updates"),
     P("end", 0, "end for"),
 ]

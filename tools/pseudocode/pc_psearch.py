@@ -45,8 +45,8 @@ GPBO = [
     R("input", 0, "Input  : parametric policy π_θ, Gaussian process R(θ) ~ GP(m, k_SE) over episode returns"),
     P("params", 0, "Parameters : initial random evaluations, candidates per step, box |θ| ≤ B"),
     P("loop", 0, "for each evaluation do"),
-    R("propose", 1, "θ ← argmax EI(θ) over random candidates and perturbations of the best θ (random θ at first)"),
-    R("evaluate", 1, "Run one episode with θ (recorded), add (θ, R) to the data and refit the GP"),
+    R("propose", 1, "θ ← argmax EI(θ) over random candidates and perturbations of the best θ (random θ at first; after 400 evaluations the best θ)"),
+    R("evaluate", 1, "Run one episode with θ (recorded), add (θ, R) to the data and refit the GP (at most 200 points: 100 best + 100 most recent)"),
     P("end", 0, "end for"),
 ]
 

@@ -130,20 +130,30 @@ def train(seed, total_steps, out_dir, device, name):
         # [PC:propose] θ ← argmax EI(θ) over random candidates (random θ for the first n_init evaluations)
         if len(X) < cfg["n_init"]:
             th = rng.uniform(lo, hi, d)
+        elif len(X) >= cfg["max_evals"]:
+            # rl37: 평가 횟수 상한 뒤에는 지금까지 최선 θ만 실행 (짧게 실패하는 episode가 많으면 평가가 수만 번이 됨: rl35 IP)
+            th = best_theta
         else:
+            # rl37: GP 자료 상한 (최고 반환 절반 + 최근 절반). 상한이 없으면 n³ 비용으로 PC에서 수 시간~하루 (rl35 MCC 정지)
+            Xa, Ya = np.asarray(X), np.asarray(Y)
+            if len(Ya) > cfg["max_data"]:
+                h = cfg["max_data"] // 2
+                keep = np.unique(np.concatenate([np.argsort(-Ya)[:h], np.arange(len(Ya) - h, len(Ya))]))
+                Xa, Ya = Xa[keep], Ya[keep]
             gp = GP()
-            gp.fit(np.asarray(X) / cfg["box"], np.asarray(Y))
+            gp.fit(Xa / cfg["box"], Ya)
             C = np.vstack([rng.uniform(lo, hi, (cfg["n_cand"], d)),
-                           np.asarray(X)[int(np.argmax(Y))] + rng.normal(0, 0.1 * cfg["box"], (cfg["n_cand"], d))])
+                           Xa[int(np.argmax(Ya))] + rng.normal(0, 0.1 * cfg["box"], (cfg["n_cand"], d))])
             C = np.clip(C, lo, hi)
             m, s = gp.predict(C / cfg["box"])
-            th = C[int(np.argmax(expected_improvement(m, s, max(Y))))]
+            th = C[int(np.argmax(expected_improvement(m, s, Ya.max())))]
         # [PC:evaluate] run one episode with θ, add (θ, R) to the data
         R, n, term, r = rollout(env, th, min(budget, total_steps - step))
         step += n
-        X.append(th), Y.append(R)
+        if len(X) < cfg["max_evals"]:
+            X.append(th), Y.append(R)
         rec.episode(step, R, n, is_success(term, r))
-        mu = np.asarray(X)[int(np.argmax(Y))]
+        mu = best_theta = np.asarray(X)[int(np.argmax(Y))]
         info = f"best={max(Y):.1f} n={len(X)}"
 #@else
         # [PC:sample] sample θ_i ~ N(μ, Σ), run one episode each → returns R_i
